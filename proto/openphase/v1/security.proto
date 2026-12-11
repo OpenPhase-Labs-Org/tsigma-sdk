@@ -1,0 +1,45 @@
+// Copyright (c) 2026 OpenPhase Labs, LLC
+// SPDX-License-Identifier: MPL-2.0
+//
+// OpenPhase v1 — Security Alerts and Threat Detection
+// Veto logic, spoofing detection, intrusion alerts,
+// and conflict monitoring events.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+//
+// Any modifications to this file must be made available under the MPL 2.0
+// as described in the license terms.
+
+syntax = "proto3";
+
+package openphase.v1;
+
+// Security: Veto Logic & Threat Detection
+message SecurityAlert {
+  AlertLevel level = 1;                 // Severity classification
+  string source = 2;                    // Alert source (e.g., "SNIFFER", "PALO_ALTO", "MMU_CONFLICT")
+  string description = 3;               // Human-readable alert description
+  bytes physical_fingerprint = 4;       // RF signal characteristics (for spoof detection)
+
+  // Optional: structured threat metadata
+  ThreatType threat_type = 10;
+  string attacker_signature = 11;       // Known attack pattern identifier
+}
+
+enum AlertLevel {
+  ALERT_LEVEL_UNSPECIFIED = 0;
+  INFO = 1;                             // Informational (logged, no action)
+  WARNING = 2;                          // Potential spoofing or anomaly
+  CRITICAL = 3;                         // MMU conflict, physical breach, or confirmed attack
+}
+
+enum ThreatType {
+  THREAT_TYPE_UNSPECIFIED = 0;
+  GPS_SPOOFING = 1;                     // GPS signal manipulation
+  TSP_REPLAY_ATTACK = 2;                // Transit priority request replay
+  PREEMPT_SPOOF = 3;                    // Emergency vehicle preemption spoof
+  MMU_CONFLICT = 4;                     // Malfunction Management Unit detected conflicting greens
+  NETWORK_INTRUSION = 5;                // Firewall/IDS alert (Palo Alto, etc.)
+}

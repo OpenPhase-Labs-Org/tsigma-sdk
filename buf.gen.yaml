@@ -1,0 +1,17 @@
+version: v2
+# Generates the SDK's one Go copy of the OpenPhase protocol types into gen/.
+# The OpenPhase protos carry no go_package, so managed mode supplies it.
+clean: true
+managed:
+  enabled: true
+  override:
+    - file_option: go_package
+      path: openphase/v1
+      value: github.com/OpenPhase-Labs-Org/tsigma-sdk/gen/openphase/v1;openphasev1
+plugins:
+  - local: protoc-gen-go
+    out: gen
+    opt: paths=source_relative
+  - local: protoc-gen-go-grpc
+    out: gen
+    opt: paths=source_relative

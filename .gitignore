@@ -1,0 +1,6 @@
+.claude/
+plans/*
+!plans/.gitkeep
+# Local multi-module workspace (points at sibling checkouts); never committed.
+go.work
+go.work.sum

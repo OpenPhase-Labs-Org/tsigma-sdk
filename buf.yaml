@@ -1,0 +1,5 @@
+version: v2
+modules:
+  # A verbatim copy of the OpenPhase protocol's openphase/ tree (see
+  # proto/openphase/README.md). Never edited here: the protocol repo is the law.
+  - path: proto
