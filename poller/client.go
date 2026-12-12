@@ -48,11 +48,12 @@ import (
 
 	methodv1 "github.com/OpenPhase-Labs-Org/tsigma-contract/gen/go/tsigma/method/v1"
 	"github.com/OpenPhase-Labs-Org/tsigma-sdk/clock"
+	"github.com/OpenPhase-Labs-Org/tsigma-sdk/settings"
 )
 
 const (
 	// DefaultWorkers is the most collects in flight at once (decision 11).
-	DefaultWorkers = 500
+	DefaultWorkers = settings.DefaultWorkers
 	// DefaultMinBackoff is the first reconnect wait (decision 5).
 	DefaultMinBackoff = time.Second
 	// DefaultMaxBackoff caps the reconnect wait (decision 5).
