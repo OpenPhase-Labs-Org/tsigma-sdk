@@ -3,7 +3,9 @@
 //
 // Rules:
 //   - the client connects with "authorization: Bearer <token>" and sends
-//     Hello first, carrying every mark it holds;
+//     Hello first, carrying its identity (MethodID, EXECUTION_MODE_POLLING,
+//     Description and Version) and every mark it holds; Run refuses an
+//     empty MethodID before dialing;
 //   - the FullAssignment that follows replaces the held assignment, and
 //     AssignmentChange messages add, update and remove signals;
 //   - each assigned signal is collected every poll interval on the
@@ -69,6 +71,9 @@ var ErrNoDial = errors.New("client: Options.Dial is required")
 // ErrNoCollector is returned by Run when Options.Collector is nil.
 var ErrNoCollector = errors.New("client: Options.Collector is required")
 
+// ErrNoMethodID is returned by Run when Options.MethodID is empty.
+var ErrNoMethodID = errors.New("client: Options.MethodID is required")
+
 // Collector collects one assigned signal.
 type Collector interface {
 	Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv1.HighWaterMark, error)
@@ -103,6 +108,12 @@ type Options struct {
 	// MaxBackoff caps the reconnect wait; zero or negative means
 	// DefaultMaxBackoff. A value below MinBackoff is raised to it.
 	MaxBackoff time.Duration
+	// MethodID is the operator-set method id sent in Hello; required.
+	MethodID string
+	// Description is the method description sent in Hello.
+	Description string
+	// Version is the method build version sent in Hello.
+	Version string
 }
 
 // Client is the poller's coordination client.
@@ -115,6 +126,11 @@ type Client struct {
 	workers    chan struct{}
 	minBackoff time.Duration
 	maxBackoff time.Duration
+	// methodID, description and version are the identity sent in every
+	// Hello.
+	methodID    string
+	description string
+	version     string
 
 	// wg counts signal loops and collects, so Run returns only after all
 	// of them have.
@@ -160,6 +176,9 @@ func New(opts Options) *Client {
 		workers:      make(chan struct{}, opts.Workers),
 		minBackoff:   opts.MinBackoff,
 		maxBackoff:   opts.MaxBackoff,
+		methodID:     opts.MethodID,
+		description:  opts.Description,
+		version:      opts.Version,
 		signals:      map[string]*signalState{},
 		held:         map[string]*methodv1.MarkReport{},
 		heldFailures: map[string]*methodv1.CollectFailure{},
@@ -175,6 +194,9 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	if c.collector == nil {
 		return ErrNoCollector
+	}
+	if c.methodID == "" {
+		return ErrNoMethodID
 	}
 	defer c.wg.Wait()
 

@@ -37,7 +37,13 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 	}
 
 	sent := c.heldMarks()
-	hello := &methodv1.ConnectRequest{Payload: &methodv1.ConnectRequest_Hello{Hello: &methodv1.Hello{HeldMarks: sent}}}
+	hello := &methodv1.ConnectRequest{Payload: &methodv1.ConnectRequest_Hello{Hello: &methodv1.Hello{
+		MethodId:      c.methodID,
+		ExecutionMode: methodv1.ExecutionMode_EXECUTION_MODE_POLLING,
+		Description:   c.description,
+		Version:       c.version,
+		HeldMarks:     sent,
+	}}}
 	if err := stream.Send(hello); err != nil {
 		// The stream's real status comes from Recv.
 		_, err = stream.Recv()

@@ -129,7 +129,9 @@ func newFakeCore(t *testing.T) *fakeCore {
 	gs := grpc.NewServer()
 	methodv1.RegisterMethodServiceServer(gs, core)
 	go func() {
-		if err := gs.Serve(core.lis); err != nil {
+		// Cleanup can Stop the server before Serve starts; Serve then
+		// returns ErrServerStopped, which is not a failure.
+		if err := gs.Serve(core.lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			t.Errorf("fake core Serve: %v", err)
 		}
 	}()
@@ -509,7 +511,7 @@ func (f *fakeCollector) maxInFlightCount() int {
 
 // testClientOptions wires a client to core, coll and clk with the test token and default sizes.
 func testClientOptions(core *fakeCore, coll *fakeCollector, clk *clocktest.Fake) Options {
-	return Options{Dial: core.dial, Token: testToken, Collector: coll, Clock: clk}
+	return Options{Dial: core.dial, Token: testToken, Collector: coll, Clock: clk, MethodID: "test_method"}
 }
 
 // testRun is a Client whose Run is going in its own goroutine.
