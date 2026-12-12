@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/OpenPhase-Labs-Org/tsigma-sdk/clock/clocktest"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // startScheduleTest starts a fake core, a client with the given worker count (0 keeps the default) and
@@ -158,7 +159,7 @@ func TestScheduleSkipsWhileInFlight(t *testing.T) {
 
 	coll.block()
 	// A 30 s timeout keeps the poll deadline from cancelling the blocked collect at the 10 s tick.
-	core.sendFull(t, failureAssignment(t, "s1", 10*time.Second, map[string]any{"timeout_seconds": 30}))
+	core.sendFull(t, pollTimeoutAssignment("s1", 10*time.Second, durationpb.New(30*time.Second)))
 	waitForAssignment(t, run.client, "s1")
 	waitFor(t, "first collect of s1 in flight", func() bool { return coll.inFlightCount() == 1 })
 

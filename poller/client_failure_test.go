@@ -19,6 +19,7 @@ import (
 
 	methodv1 "github.com/OpenPhase-Labs-Org/tsigma-contract/gen/go/tsigma/method/v1"
 	"github.com/OpenPhase-Labs-Org/tsigma-sdk/clock/clocktest"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -71,14 +72,22 @@ func failureStart(t *testing.T) (*fakeCore, *fakeCollector, *clocktest.Fake, *te
 	return core, coll, clk, run
 }
 
-// failureCheckDeadline assigns s1 with the given config fields, blocks its collect, and checks
-// that no failure arrives within quiet of the collect starting, and that a deadline failure
-// arrives no later than limit after it.
-func failureCheckDeadline(t *testing.T, fields map[string]any, quiet, limit time.Duration) {
+// pollTimeoutAssignment is testAssignment(id, interval) with PollTimeout set to pt (nil leaves it
+// unset).
+func pollTimeoutAssignment(id string, interval time.Duration, pt *durationpb.Duration) *methodv1.Endpoint {
+	a := testAssignment(id, interval)
+	a.PollTimeout = pt
+	return a
+}
+
+// failureCheckDeadline assigns s1 with the given poll timeout (nil leaves it unset), blocks its
+// collect, and checks that no failure arrives within quiet of the collect starting, and that a
+// deadline failure arrives no later than limit after it.
+func failureCheckDeadline(t *testing.T, pollTimeout *durationpb.Duration, quiet, limit time.Duration) {
 	t.Helper()
 	core, coll, clk, run := failureStart(t)
 	coll.block()
-	core.sendFull(t, failureAssignment(t, "s1", time.Minute, fields))
+	core.sendFull(t, pollTimeoutAssignment("s1", time.Minute, pollTimeout))
 	waitForAssignment(t, run.client, "s1")
 
 	advanceUntil(t, clk, time.Second, "s1 collect in flight", func() bool { return coll.inFlightCount() == 1 })
@@ -162,37 +171,35 @@ func TestClientTimeoutDefault(t *testing.T) {
 	failureCheckDeadline(t, nil, DefaultPollTimeout-2*time.Second, DefaultPollTimeout+2*time.Second)
 }
 
-// timeout_seconds in the config overrides the default, both shorter and longer.
+// The endpoint's poll_timeout overrides the default, both shorter and longer.
 func TestClientTimeoutOverride(t *testing.T) {
 	cases := []struct {
 		name    string
-		seconds float64
+		timeout time.Duration
 	}{
-		{name: "shorter", seconds: 5},
-		{name: "longer", seconds: 20},
+		{name: "shorter", timeout: 5 * time.Second},
+		{name: "longer", timeout: 20 * time.Second},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			timeout := time.Duration(tc.seconds) * time.Second
-			failureCheckDeadline(t, map[string]any{"timeout_seconds": tc.seconds}, timeout-2*time.Second, timeout+2*time.Second)
+			failureCheckDeadline(t, durationpb.New(tc.timeout), tc.timeout-2*time.Second, tc.timeout+2*time.Second)
 		})
 	}
 }
 
-// A zero, negative or non-number timeout_seconds falls back to DefaultPollTimeout.
+// An unset, zero or negative poll_timeout falls back to DefaultPollTimeout.
 func TestClientTimeoutFallback(t *testing.T) {
 	cases := []struct {
 		name  string
-		value any
+		value *durationpb.Duration
 	}{
-		{name: "zero", value: float64(0)},
-		{name: "negative", value: float64(-5)},
-		{name: "string", value: "5"},
-		{name: "bool", value: true},
+		{name: "unset", value: nil},
+		{name: "zero", value: durationpb.New(0)},
+		{name: "negative", value: durationpb.New(-5 * time.Second)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			failureCheckDeadline(t, map[string]any{"timeout_seconds": tc.value}, DefaultPollTimeout-2*time.Second, DefaultPollTimeout+2*time.Second)
+			failureCheckDeadline(t, tc.value, DefaultPollTimeout-2*time.Second, DefaultPollTimeout+2*time.Second)
 		})
 	}
 }

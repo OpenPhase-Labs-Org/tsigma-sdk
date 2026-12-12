@@ -7,15 +7,11 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	methodv1 "github.com/OpenPhase-Labs-Org/tsigma-contract/gen/go/tsigma/method/v1"
 	"github.com/OpenPhase-Labs-Org/tsigma-sdk/clock"
 )
-
-// timeoutSecondsKey is the config field carrying a signal's poll timeout.
-const timeoutSecondsKey = "timeout_seconds"
 
 // signalState is one assigned signal. Its fields are guarded by Client.mu.
 type signalState struct {
@@ -158,14 +154,13 @@ func pollInterval(a *methodv1.Endpoint) time.Duration {
 	return DefaultPollInterval
 }
 
-// pollTimeout is the collect deadline of a: its config's timeout_seconds,
-// or DefaultPollTimeout when that is missing, not a number or not positive.
+// pollTimeout is the collect deadline of a: its poll_timeout, or
+// DefaultPollTimeout when it carries no positive one.
 func pollTimeout(a *methodv1.Endpoint) time.Duration {
-	v, ok := a.GetConfig().GetFields()[timeoutSecondsKey].GetKind().(*structpb.Value_NumberValue)
-	if !ok || v.NumberValue <= 0 {
-		return DefaultPollTimeout
+	if d := a.GetPollTimeout().AsDuration(); d > 0 {
+		return d
 	}
-	return time.Duration(v.NumberValue * float64(time.Second))
+	return DefaultPollTimeout
 }
 
 // collect runs one Collect on a worker slot and reports its mark, or a

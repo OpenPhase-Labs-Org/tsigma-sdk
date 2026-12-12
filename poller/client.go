@@ -15,7 +15,7 @@
 //   - a bounded worker pool (Workers) limits the collects in flight, and a
 //     signal whose previous collect is still running when its next
 //     interval comes due skips that interval (counted by Skipped);
-//   - each collect has a deadline of the assignment's timeout_seconds, or
+//   - each collect has a deadline of the endpoint's poll_timeout, or
 //     DefaultPollTimeout when it carries no positive one, timed on the
 //     injected clock (decision 18);
 //   - a successful collect is reported as a MarkReport whose method is
@@ -60,8 +60,8 @@ const (
 	// DefaultPollInterval is used for an assignment that carries no
 	// positive poll interval (decision 3).
 	DefaultPollInterval = 300 * time.Second
-	// DefaultPollTimeout is the deadline of a collect whose assignment
-	// carries no positive timeout_seconds (decision 14).
+	// DefaultPollTimeout is the deadline of a collect whose endpoint
+	// carries no positive poll_timeout (decision 14).
 	DefaultPollTimeout = 10 * time.Second
 )
 
