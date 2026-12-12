@@ -1,0 +1,198 @@
+# Writing a poller
+
+A poller collects event logs from one kind of traffic controller and publishes them to TSIGMA.
+This guide is for vendors and contributors who want TSIGMA to collect from a controller it does
+not support yet.
+
+You write two functions: one that fetches a controller's raw log, and one that decodes it into
+events. The SDK does the rest:
+
+- it connects to the TSIGMA host and receives the controllers assigned to you;
+- it schedules every collection, with its interval and deadline, and limits how many run at once;
+- it publishes the events to NATS JetStream and waits for every acknowledgement;
+- it reports to the host where each controller's collection left off;
+- it reconnects whenever the connection drops.
+
+The wire protocol is `tsigma.method.v1` from the
+[TSIGMA Contract](https://github.com/OpenPhase-Labs-Org/tsigma-contract). In the Contract, a
+poller is a *method* and a controller is a *device*. You do not need to read the Contract to
+write a poller, but it is the authority if this guide and it ever disagree.
+
+## Status
+
+The SDK is a draft and is not tagged yet. Its module path is
+`github.com/OpenPhase-Labs-Org/tsigma-sdk`, and it needs Go 1.26.
+
+Two limits apply today:
+
+- `Serve` dials the host without TLS.
+- The publisher always records the latest event time as the mark, which suits sources that
+  are collected by time. File-based sources, which resume from a file name, are not supported
+  yet.
+
+## Start from the template
+
+`cmd/poller-template/main.go` is a complete, runnable poller whose `Fetch` and `Decode` only
+return "not written yet". Copy it into your own module and replace those two functions.
+Everything else in it is wiring you should not need to change:
+
+1. It loads the settings.
+2. It builds a publisher around your source.
+3. It stops cleanly on SIGINT or SIGTERM.
+4. It calls `poller.Serve`.
+
+## What you write: a `Source`
+
+```go
+type Source interface {
+    Fetch(ctx context.Context, ep *methodv1.Endpoint, now time.Time) ([]byte, error)
+    Decode(body []byte, ep *methodv1.Endpoint, now time.Time) ([]bus.Event, []poller.Failure, error)
+}
+```
+
+Both functions are given the controller's `Endpoint` and the time of this collection. They are
+called once per collection, in that order, and many controllers are collected concurrently.
+Keep any state on the `Endpoint` or in the mark, not in your `Source`.
+
+### The `Endpoint`
+
+| Field | What it is |
+|---|---|
+| `GetDeviceId()` | The controller's id. It is an opaque string; never parse it as a number. |
+| `GetConfig()` | The controller's settings as a `structpb.Struct`: its type's defaults with its own settings on top, already resolved and decrypted. Read it into your own typed config. If a key you need is missing or has the wrong type, return an error rather than assume a default. |
+| `GetSourceTimezone()` | The IANA zone of the controller's clock, for example `America/New_York`. |
+| `GetHighWaterMark()` | Where the last accepted collection left off. It is unset on the first collection. |
+| `GetPollInterval()`, `GetPollTimeout()` | How often you are collected and how long one collection may take. The SDK enforces both, so you only need to honour `ctx`. |
+
+The keys in `GetConfig()` are whatever your controller type needs: an address, a port, a path,
+credentials. TSIGMA's administrator sets them on the controller type and on individual
+controllers. Document the keys your poller reads so the administrator can fill them in.
+
+### `Fetch`
+
+`Fetch` reads the controller's raw log and returns the bytes exactly as received. Use
+`ep.GetHighWaterMark().GetLastEventTimestamp()` to ask only for what is new, if your controller
+supports that.
+
+- Pass `ctx` to every network call. The SDK cancels it when the collection's deadline passes.
+- An error from `Fetch` fails the collection. Nothing is published, `Decode` is not called, and
+  the host is told the collection failed.
+
+### `Decode`
+
+`Decode` turns the fetched bytes into events. It returns three things:
+
+- **Events:** `bus.Event{Sequence, Time, Code, Param}`, one per log entry.
+  - `Time` must be the real instant. Convert the controller's local time with
+    `GetSourceTimezone()`.
+  - `Sequence` is the controller's own log number, if it has one, or 0 if it doesn't.
+- **Failures:** `poller.Failure{Raw, Reason}`, one for each entry you could not decode, with its
+  raw text and why it failed. Return these instead of dropping the entries: TSIGMA never
+  discards data it received.
+- **Error:** return an error only when the whole body cannot be decoded. The SDK then publishes
+  the entire body as one failure and fails the collection.
+
+Returning zero events is not an error. The mark simply stays where it was.
+
+## What the SDK does with them
+
+`poller.NewPublisher` wraps your `Source`:
+
+```go
+pub := poller.NewPublisher(poller.PublisherOptions{
+    Source:     mySource{},
+    Provenance: bus.Provenance{Method: bus.MethodHTTPPull, Decoder: "acme_v2"},
+})
+defer pub.Close()
+```
+
+`Provenance` is stamped on every message as the `Tsigma-Method` and `Tsigma-Decoder` headers.
+`Method` is how you collect; `Decoder` names your log format. Neither may carry a software,
+firmware or build version.
+
+For each collection, the publisher does these steps in order:
+
+1. Calls `Fetch`, then `Decode`.
+2. Publishes each `Failure` to `cel_fail.<device id>`, with its `Reason` in the `Tsigma-Failure`
+   header. If `Decode` returned an error, it publishes the whole body there instead and stops.
+3. Packs the events into OpenPhase `CompactEventBatch` messages that fit within the NATS server's
+   payload limit, and publishes them to `cel.<device id>`.
+4. Waits until JetStream has acknowledged every message.
+5. Returns the new mark: the latest event time and the highest sequence. The SDK reports it to
+   the host, which hands it back to you on the next collection.
+
+A device id containing anything other than letters, digits, `_` or `-` is percent-encoded in the
+subject, for example `a.b` becomes `a%2Eb`.
+
+The host names the NATS servers to publish to, and can change them at any time. The publisher
+connects, reconnects and switches servers on its own.
+
+## Settings
+
+Every poller takes the same four settings. Each one can be given as a flag, an environment
+variable or a key in a config file. A flag beats an environment variable, which beats the file.
+
+| Flag | Environment | File key | Meaning |
+|---|---|---|---|
+| `-host` | `TSIGMA_HOST` | `host` | The TSIGMA host's gRPC address. Required. |
+| `-token` | `TSIGMA_TOKEN` | `token` | This instance's token. Required. |
+| `-method-id` | `TSIGMA_METHOD_ID` | `method_id` | Which poller this is. Required. |
+| `-workers` | `TSIGMA_WORKERS` | `workers` | The most collections in flight at once. Default 500. |
+| `-config` | `TSIGMA_CONFIG` | | The path of a config file. |
+
+The config file may be YAML (`.yaml` or `.yml`), JSON (`.json`) or TOML (`.toml`); its extension
+decides which. An unknown key is an error, so a misspelt setting is caught at start-up instead of
+being silently ignored.
+
+```yaml
+host: tsigma.example.org:50051
+method_id: acme_v2
+workers: 200
+```
+
+`settings.Settings` logs its token as `REDACTED`. Never log the token yourself.
+
+## Identity: the method id and the token
+
+Both values come from TSIGMA's administrator, never from your code.
+
+- **The method id** names your poller to TSIGMA, for example `acme_v2`. The administrator links
+  it to the controller types it collects, and TSIGMA assigns you only controllers whose method
+  id is yours. The id is a plain name: you do not need a prefix to make it unique, because the
+  administrator resolves any clash.
+- **The token** names one running instance and is bound to one method id. Every instance you
+  run gets its own token. If the method id you start with is not the one your token is bound
+  to, the host refuses the connection.
+
+To collect from more controllers, run more instances with the same method id and their own
+tokens. The host spreads that method id's controllers across them.
+
+One poller serves exactly one kind of controller. If two firmware versions of a controller need
+different decoders, that is two pollers with two method ids. TSIGMA never assigns a controller to
+two pollers at once.
+
+## Testing your poller
+
+Test your `Source` on its own, with logs captured from a real controller and a fixed `now`.
+Most of your poller's correctness lives in `Decode`.
+
+To run a whole poller in a test, `bus/bustest` starts an embedded NATS JetStream server:
+
+```go
+srv := bustest.Start(t)        // stopped when the test ends
+sink := bus.NewJetStreamSink(srv.URL())
+```
+
+Give `sink` to your publisher with `UseSink`, call `Collect` with an `Endpoint` you build, and
+read back what was stored on `cel.<device id>` and `cel_fail.<device id>`. The SDK's own
+`poller/serve_test.go` runs a poller end to end against a fake host.
+
+## Using the client directly
+
+`Serve` covers the usual case. If you need something it does not give you (a different dial,
+TLS, your own clock), build the client yourself with `poller.New(poller.Options{...})`:
+
+- Any `Collector` works; it does not have to be a `Publisher`.
+- If it also implements `SinkUser`, it is given the host's sink before any collection starts.
+- `Run` returns `ErrNoMethodID`, `ErrNoDial` or `ErrNoCollector` before it dials if a required
+  option is missing.
