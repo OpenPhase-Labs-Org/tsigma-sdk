@@ -88,7 +88,7 @@ func TestClientNoReportOnFailure(t *testing.T) {
 	waitFor(t, "Hello", func() bool { return core.helloCount() == 1 })
 	core.sendFull(t, testAssignment("s1", 10*time.Second))
 	// The failure is reported after the collect is marked done, so the next interval collects again.
-	waitFor(t, "the failing collect's PollFailure", func() bool { return len(core.pollFailures()) == 1 })
+	waitFor(t, "the failing collect's CollectFailure", func() bool { return len(core.pollFailures()) == 1 })
 
 	coll.setErr("s1", nil)
 	advanceWhenPending(t, clk, 1, 10*time.Second)

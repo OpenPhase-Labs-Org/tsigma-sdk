@@ -23,7 +23,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
-// pollFailures returns a copy of every PollFailure the fake core received, in arrival order.
+// pollFailures returns a copy of every CollectFailure the fake core received, in arrival order.
 func (c *fakeCore) pollFailures() []*methodv1.CollectFailure {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -123,7 +123,7 @@ func failureCheckDeadline(t *testing.T, pollTimeout *durationpb.Duration, quiet,
 	}
 }
 
-// A failed Collect sends a PollFailure carrying the signal, the method, the clock time and the
+// A failed Collect sends a CollectFailure carrying the device, the clock time and the
 // error text, and sends no MarkReport.
 func TestClientReportsFailure(t *testing.T) {
 	core, coll, clk, run := failureStart(t)
