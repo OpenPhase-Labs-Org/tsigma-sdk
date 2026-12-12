@@ -18,9 +18,9 @@
 //   - each collect has a deadline of the endpoint's poll_timeout, or
 //     DefaultPollTimeout when it carries no positive one, timed on the
 //     injected clock (decision 18);
-//   - a successful collect is reported as a MarkReport whose method is
-//     copied from the assignment; a failed collect, or one whose deadline
-//     passed, is reported as a PollFailure carrying the error text;
+//   - a successful collect is reported as a MarkReport for its device; a
+//     failed collect, or one whose deadline passed, is reported as a
+//     CollectFailure carrying the error text;
 //   - while no stream has delivered its FullAssignment the client keeps
 //     collecting its last assignment and holds the marks and the latest
 //     failure per signal it cannot send; held marks are cleared only once

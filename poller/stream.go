@@ -16,7 +16,7 @@ const authorizationKey = "authorization"
 // bearerPrefix precedes the token in the authorization value.
 const bearerPrefix = "Bearer "
 
-// outbox is the send queue of one stream: MarkReports and PollFailures.
+// outbox is the send queue of one stream: MarkReports and CollectFailures.
 // pending is guarded by Client.mu; ready has capacity 1 and is signalled
 // whenever pending grows.
 type outbox struct {

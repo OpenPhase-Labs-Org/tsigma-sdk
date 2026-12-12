@@ -20,8 +20,12 @@ write a poller, but it is the authority if this guide and it ever disagree.
 
 ## Status
 
-The SDK is a draft and is not tagged yet. Its module path is
-`github.com/OpenPhase-Labs-Org/tsigma-sdk`, and it needs Go 1.26.
+The SDK is a draft, published as tagged Go module versions. Its module path is
+`github.com/OpenPhase-Labs-Org/tsigma-sdk`, and it needs Go 1.26:
+
+```sh
+go get github.com/OpenPhase-Labs-Org/tsigma-sdk@latest
+```
 
 Two limits apply today:
 

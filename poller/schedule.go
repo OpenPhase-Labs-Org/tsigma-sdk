@@ -164,7 +164,7 @@ func pollTimeout(a *methodv1.Endpoint) time.Duration {
 }
 
 // collect runs one Collect on a worker slot and reports its mark, or a
-// PollFailure when it fails or its deadline passes.
+// CollectFailure when it fails or its deadline passes.
 func (c *Client) collect(ctx context.Context, s *signalState, a *methodv1.Endpoint) {
 	defer c.wg.Done()
 
