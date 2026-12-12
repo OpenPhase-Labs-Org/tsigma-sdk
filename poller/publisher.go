@@ -10,6 +10,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	methodv1 "github.com/OpenPhase-Labs-Org/tsigma-contract/gen/go/tsigma/method/v1"
 	"github.com/OpenPhase-Labs-Org/tsigma-sdk/bus"
@@ -18,6 +19,9 @@ import (
 
 // ErrNoSink reports a Collect while the publisher has no usable sink.
 var ErrNoSink = errors.New("poller: no sink")
+
+// headerRoom is the part of the NATS max payload kept free for headers.
+const headerRoom = 4096
 
 // fallbackMaxPayload is the NATS server default max payload, used when the
 // connection does not yet know the server's limit.
@@ -119,12 +123,15 @@ func (p *Publisher) Close() error {
 	return nil
 }
 
-// Collect fetches endpoint a's data, decodes it and publishes the events to
-// the device's event subject. With no usable sink it returns ErrNoSink
-// before any fetch.
+// Collect fetches endpoint a's data, decodes it and publishes it: a decode
+// error sends the whole body, and each per-record failure its raw record, to
+// the device's failure subject; the events go to its event subject in
+// batches. It returns the mark only after every publish is acked; with no
+// events it returns the incoming mark unchanged. With no usable sink it
+// returns ErrNoSink before any fetch.
 func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv1.HighWaterMark, error) {
 	p.mu.Lock()
-	js := p.js
+	nc, js := p.nc, p.js
 	p.mu.Unlock()
 	if js == nil {
 		return nil, ErrNoSink
@@ -134,16 +141,37 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 	if err != nil {
 		return nil, fmt.Errorf("poller: %w", err)
 	}
+	failSubj, err := bus.FailSubject(deviceID)
+	if err != nil {
+		return nil, fmt.Errorf("poller: %w", err)
+	}
+
 	now := p.clock.Now()
 	body, err := p.source.Fetch(ctx, a, now)
 	if err != nil {
 		return nil, err
 	}
-	events, _, err := p.source.Decode(body, a, now)
+	events, failures, err := p.source.Decode(body, a, now)
 	if err != nil {
+		if perr := bus.Publish(ctx, js, p.provenance, failSubj, body, err.Error()); perr != nil {
+			return nil, errors.Join(err, perr)
+		}
 		return nil, err
 	}
-	batches, err := bus.Build(deviceID, events, fallbackMaxPayload)
+	for _, f := range failures {
+		if err := bus.Publish(ctx, js, p.provenance, failSubj, []byte(f.Raw), f.Reason); err != nil {
+			return nil, err
+		}
+	}
+	if len(events) == 0 {
+		return a.GetHighWaterMark(), nil
+	}
+
+	limit := int(nc.MaxPayload())
+	if limit <= 0 {
+		limit = fallbackMaxPayload
+	}
+	batches, err := bus.Build(deviceID, events, limit-headerRoom)
 	if err != nil {
 		return nil, fmt.Errorf("poller: build batches: %w", err)
 	}
@@ -156,5 +184,24 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 			return nil, err
 		}
 	}
-	return a.GetHighWaterMark(), nil
+	return markOf(events), nil
+}
+
+// markOf returns the mark covering events: the latest event time (UTC)
+// and the highest event sequence.
+func markOf(events []bus.Event) *methodv1.HighWaterMark {
+	latest := events[0].Time
+	seq := events[0].Sequence
+	for _, e := range events[1:] {
+		if e.Time.After(latest) {
+			latest = e.Time
+		}
+		if e.Sequence > seq {
+			seq = e.Sequence
+		}
+	}
+	return &methodv1.HighWaterMark{
+		LastEventTimestamp: timestamppb.New(latest.UTC()),
+		LastEventSequence:  proto.Uint64(seq),
+	}
 }
