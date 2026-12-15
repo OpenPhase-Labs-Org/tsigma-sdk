@@ -90,9 +90,10 @@ func (s *session) reply(ctx context.Context, call *metricv1.GenerateCall) (codes
 		return codes.NotFound, fmt.Sprintf("no report %q", req.GetReport()), nil
 	}
 	table, err := s.safeRun(ctx, rep, Request{
-		Params:       req.GetParams().AsMap(),
-		TimeZones:    call.GetSignalTimezones(),
-		ExportFormat: req.GetExportFormat(),
+		Params:          req.GetParams().AsMap(),
+		TimeZones:       call.GetSignalTimezones(),
+		ConfigRevisions: call.GetSignalConfigRevisions(),
+		ExportFormat:    req.GetExportFormat(),
 	})
 	if err != nil {
 		switch {

@@ -12,6 +12,9 @@ type Request struct {
 	Params map[string]any
 	// TimeZones is the IANA zone of each signal named by a TypeSignalID param.
 	TimeZones map[string]string
+	// ConfigRevisions is the configuration revision of each signal named by a
+	// TypeSignalID param that has one; pass it to Configs.Get.
+	ConfigRevisions map[string]string
 	// ExportFormat is the requested export format; empty for an interactive run.
 	ExportFormat string
 }
