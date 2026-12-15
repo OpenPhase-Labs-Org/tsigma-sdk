@@ -67,12 +67,15 @@ type Host struct {
 	nextCall int
 	badAuth  int
 	refuse   int
+	configs  map[string]*metricv1.SignalConfig
+	cfgCalls [][]string
+	cfgErr   error
 }
 
 // New starts a fake host; it stops at test cleanup.
 func New(t *testing.T) *Host {
 	t.Helper()
-	h := &Host{lis: bufconn.Listen(1 << 20), srv: grpc.NewServer(), results: map[string]*Result{}}
+	h := &Host{lis: bufconn.Listen(1 << 20), srv: grpc.NewServer(), results: map[string]*Result{}, configs: map[string]*metricv1.SignalConfig{}}
 	h.cond = sync.NewCond(&h.mu)
 	metricv1.RegisterMetricHostServiceServer(h.srv, &service{h: h})
 	go func() {
@@ -145,6 +148,60 @@ func (s *service) Connect(stream metricv1.MetricHostService_ConnectServer) error
 	case err := <-errc:
 		return err
 	}
+}
+
+// GetSignalConfig implements the unary call: the same bearer token as Connect,
+// at most metric.MaxConfigIDs ids, unknown signals left out.
+func (s *service) GetSignalConfig(ctx context.Context, req *metricv1.GetSignalConfigRequest) (*metricv1.GetSignalConfigResponse, error) {
+	md, _ := metadata.FromIncomingContext(ctx)
+	if got := md.Get("authorization"); len(got) != 1 || got[0] != "Bearer "+Token {
+		return nil, status.Error(codes.Unauthenticated, "bad token")
+	}
+	if len(req.GetSignalIds()) > metric.MaxConfigIDs {
+		return nil, status.Error(codes.InvalidArgument, "too many signal ids")
+	}
+	h := s.h
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cfgCalls = append(h.cfgCalls, append([]string(nil), req.GetSignalIds()...))
+	if h.cfgErr != nil {
+		return nil, h.cfgErr
+	}
+	resp := &metricv1.GetSignalConfigResponse{}
+	for _, id := range req.GetSignalIds() {
+		if cfg, ok := h.configs[id]; ok {
+			resp.Signals = append(resp.Signals, cfg)
+		}
+	}
+	return resp, nil
+}
+
+// SetConfigs sets the configuration the host answers GetSignalConfig with, by
+// signal id; it replaces what was set before. The caller chooses each
+// Revision, and changes it when it changes the versions.
+func (h *Host) SetConfigs(cfgs ...*metricv1.SignalConfig) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.configs = map[string]*metricv1.SignalConfig{}
+	for _, c := range cfgs {
+		h.configs[c.GetSignalId()] = c
+	}
+}
+
+// FailConfigs makes GetSignalConfig return err (a gRPC status error); nil makes
+// it answer again.
+func (h *Host) FailConfigs(err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cfgErr = err
+}
+
+// ConfigCalls returns the signal ids of each GetSignalConfig call so far, in
+// order.
+func (h *Host) ConfigCalls() [][]string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([][]string(nil), h.cfgCalls...)
 }
 
 // receive records one message from the plugin.
@@ -341,11 +398,32 @@ func (h *Host) StartCall(t *testing.T, report string, params map[string]any, zon
 // for a test of a repeated id or an export; StartCall picks fresh ids.
 func (h *Host) StartCallID(t *testing.T, id, report, exportFormat string, p *structpb.Struct, zones map[string]string) {
 	t.Helper()
+	h.startCall(t, id, report, exportFormat, p, zones, nil)
+}
+
+// StartCallRevisions is StartCall with the configuration revision of each signal
+// the call names.
+func (h *Host) StartCallRevisions(t *testing.T, report string, params map[string]any, zones, revisions map[string]string) string {
+	t.Helper()
+	p, err := structpb.NewStruct(params)
+	if err != nil {
+		t.Fatalf("metrictest: params: %v", err)
+	}
+	h.mu.Lock()
+	h.nextCall++
+	id := fmt.Sprintf("call-%d", h.nextCall)
+	h.mu.Unlock()
+	h.startCall(t, id, report, "", p, zones, revisions)
+	return id
+}
+
+func (h *Host) startCall(t *testing.T, id, report, exportFormat string, p *structpb.Struct, zones, revisions map[string]string) {
+	t.Helper()
 	h.mu.Lock()
 	h.results[id] = &Result{}
 	h.mu.Unlock()
 	err := h.send(&metricv1.ConnectResponse{Payload: &metricv1.ConnectResponse_GenerateCall{GenerateCall: &metricv1.GenerateCall{
-		CallId: id, Request: &metricv1.GenerateRequest{Report: report, Params: p, ExportFormat: exportFormat}, SignalTimezones: zones,
+		CallId: id, Request: &metricv1.GenerateRequest{Report: report, Params: p, ExportFormat: exportFormat}, SignalTimezones: zones, SignalConfigRevisions: revisions,
 	}}})
 	if err != nil {
 		t.Fatalf("metrictest: send call: %v", err)

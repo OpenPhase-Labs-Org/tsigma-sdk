@@ -63,6 +63,9 @@ type Batch struct {
 	Events      []Event
 	// SignalTimeZones is the IANA zone of each signal in the batch.
 	SignalTimeZones map[string]string
+	// ConfigRevisions is the configuration revision of each signal in the batch
+	// that has one; pass it to Configs.Get.
+	ConfigRevisions map[string]string
 }
 
 // Feed receives the committed batches.
@@ -162,6 +165,9 @@ type Plugin struct {
 	// Health reports the plugin's readiness (for example, that its database
 	// answers); nil means always healthy. A non-nil error is unhealthy.
 	Health func(ctx context.Context) error
+	// Configs, when set, fetches signal configuration over the plugin's own
+	// connection; the client binds it when it dials.
+	Configs *Configs
 }
 
 // InvalidArgument wraps err so a report's end carries INVALID_ARGUMENT.

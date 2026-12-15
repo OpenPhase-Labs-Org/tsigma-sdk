@@ -257,6 +257,9 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 	sctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, authorizationKey, bearerPrefix+c.token))
 	defer cancel()
 
+	if c.plugin.Configs != nil {
+		c.plugin.Configs.bind(cc, c.token)
+	}
 	stream, err := metricv1.NewMetricHostServiceClient(cc).Connect(sctx)
 	if err != nil {
 		c.logEnd(ctx, err)
@@ -335,6 +338,7 @@ func (s *session) handleBatch(b *metricv1.CommittedBatch) (bool, error) {
 			Final:           b.GetFinal(),
 			Events:          events,
 			SignalTimeZones: b.GetSignalTimezones(),
+			ConfigRevisions: b.GetSignalConfigRevisions(),
 		}
 		if at := b.GetCommittedAt(); at != nil {
 			batch.CommittedAt = at.AsTime()
