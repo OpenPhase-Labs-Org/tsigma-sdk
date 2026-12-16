@@ -216,7 +216,8 @@ is required (`Run` returns `ErrCollectorAndListener` for both, `ErrNoCollector` 
 - The held endpoints survive a dropped stream; the next `FullAssignment` replaces them.
 - `Client.ReportFailure(deviceID, reason)` and `Client.ReportMark(deviceID, mark)` go on the open
   stream, or are held while it is down. A mark is sent only after the sink has acknowledged every
-  event it covers.
+  event it covers. TSIGMA's core currently ignores both from a listener session, and sends a new
+  `FullAssignment` (never an `AssignmentChange`) when a listener's endpoint set changes.
 
 ### Publishing speed readings
 
