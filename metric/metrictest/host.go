@@ -334,6 +334,19 @@ func (h *Host) SendBatch(t *testing.T, position string, part uint32, final bool,
 	})
 }
 
+// SendSpeedBatch sends one part of one position of sensor speed readings.
+func (h *Host) SendSpeedBatch(t *testing.T, position string, part uint32, final bool, readings []metric.SpeedReading, zones map[string]string) {
+	t.Helper()
+	data, err := metric.EncodeSpeed(readings)
+	if err != nil {
+		t.Fatalf("metrictest: encode speed readings: %v", err)
+	}
+	h.SendRawBatch(t, &metricv1.CommittedBatch{
+		Position: position, Part: part, Final: final, EventsArrowIpc: data, Scope: metricv1.DeviceScope_DEVICE_SCOPE_SENSOR,
+		CommittedAt: timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)), SignalTimezones: zones,
+	})
+}
+
 // SendRawBatch sends b as it is, for a test of a malformed batch.
 func (h *Host) SendRawBatch(t *testing.T, b *metricv1.CommittedBatch) {
 	t.Helper()

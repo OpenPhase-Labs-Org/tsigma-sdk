@@ -60,7 +60,12 @@ type Batch struct {
 	Part        uint32
 	Final       bool
 	CommittedAt time.Time
-	Events      []Event
+	// Scope is what the batch holds: controller events in Events, or sensor
+	// speed readings in Speed. A batch holds one scope.
+	Scope  DeviceScope
+	Events []Event
+	// Speed is set for a ScopeSensor batch.
+	Speed []SpeedReading
 	// SignalTimeZones is the IANA zone of each signal in the batch.
 	SignalTimeZones map[string]string
 	// ConfigRevisions is the configuration revision of each signal in the batch

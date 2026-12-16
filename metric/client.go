@@ -328,20 +328,28 @@ func (c *Client) logEnd(ctx context.Context, err error) {
 // acknowledgement. It reports whether an acknowledgement was sent.
 func (s *session) handleBatch(b *metricv1.CommittedBatch) (bool, error) {
 	if feed := s.c.plugin.Feed; feed != nil {
-		events, err := DecodeEvents(b.GetEventsArrowIpc())
-		if err != nil {
-			return false, err
-		}
 		batch := Batch{
 			Position:        b.GetPosition(),
 			Part:            b.GetPart(),
 			Final:           b.GetFinal(),
-			Events:          events,
 			SignalTimeZones: b.GetSignalTimezones(),
 			ConfigRevisions: b.GetSignalConfigRevisions(),
 		}
 		if at := b.GetCommittedAt(); at != nil {
 			batch.CommittedAt = at.AsTime()
+		}
+		if b.GetScope() == ScopeSensor {
+			speed, err := DecodeSpeed(b.GetEventsArrowIpc())
+			if err != nil {
+				return false, err
+			}
+			batch.Scope, batch.Speed = ScopeSensor, speed
+		} else {
+			events, err := DecodeEvents(b.GetEventsArrowIpc())
+			if err != nil {
+				return false, err
+			}
+			batch.Scope, batch.Events = ScopeController, events
 		}
 		if err := feed.Handle(s.ctx, batch); err != nil {
 			return false, fmt.Errorf("feed: %w", err)

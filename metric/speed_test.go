@@ -97,3 +97,31 @@ func TestDecodeSpeedRefusesAWrongSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeSpeedRefusesANullInARequiredColumn(t *testing.T) {
+	str := arrow.BinaryTypes.String
+	u32 := arrow.PrimitiveTypes.Uint32
+	for _, nullCol := range []string{"mph", "kph"} {
+		fields := []arrow.Field{
+			{Name: "signal_id", Type: str}, {Name: "event_time", Type: &arrow.TimestampType{Unit: arrow.Microsecond, TimeZone: "UTC"}},
+			{Name: "detector_id", Type: str}, {Name: "mph", Type: u32, Nullable: true}, {Name: "kph", Type: u32, Nullable: true},
+			{Name: "time_flag", Type: str, Nullable: true},
+		}
+		data := arrowBytes(t, fields, func(b *array.RecordBuilder) {
+			b.Field(0).(*array.StringBuilder).Append("x")
+			b.Field(1).(*array.TimestampBuilder).Append(0)
+			b.Field(2).(*array.StringBuilder).Append("d")
+			for i, n := range []string{"mph", "kph"} {
+				if n == nullCol {
+					b.Field(3 + i).(*array.Uint32Builder).AppendNull()
+				} else {
+					b.Field(3 + i).(*array.Uint32Builder).Append(1)
+				}
+			}
+			b.Field(5).(*array.StringBuilder).AppendNull()
+		})
+		if _, err := metric.DecodeSpeed(data); !errors.Is(err, metric.ErrBadEvents) {
+			t.Errorf("null %s: err = %v", nullCol, err)
+		}
+	}
+}

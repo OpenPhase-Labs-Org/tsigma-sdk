@@ -464,3 +464,33 @@ func TestASecondStartDoesNotStartASecondHealthLoop(t *testing.T) {
 		t.Fatalf("%d health messages, want 1", n)
 	}
 }
+
+func TestASpeedBatchIsDecodedAndItsScopeExposed(t *testing.T) {
+	rec := &recorder{}
+	s := start(t, metric.Plugin{ID: "demo", Feed: rec, Scopes: []metric.DeviceScope{metric.ScopeSensor}})
+	in := []metric.SpeedReading{{SignalID: "1001", Time: t0, DetectorID: "z1", MPH: 40, KPH: 64}}
+	s.host.SendSpeedBatch(t, "3", 0, true, in, nil)
+	s.host.WaitAck(t, "3")
+	s.host.SendBatch(t, "4", 0, true, []metric.Event{ev("1001", 82, 3, 1, t0)}, nil)
+	s.host.WaitAck(t, "4")
+	got := rec.all()
+	if len(got) != 2 {
+		t.Fatalf("batches = %+v", got)
+	}
+	if got[0].Scope != metric.ScopeSensor || len(got[0].Speed) != 1 || got[0].Speed[0] != in[0] || len(got[0].Events) != 0 {
+		t.Fatalf("speed batch = %+v", got[0])
+	}
+	if got[1].Scope != metric.ScopeController || len(got[1].Events) != 1 || len(got[1].Speed) != 0 {
+		t.Fatalf("event batch = %+v", got[1])
+	}
+}
+
+func TestABadSpeedBatchEndsTheStreamUnacked(t *testing.T) {
+	rec := &recorder{}
+	s := start(t, metric.Plugin{ID: "demo", Feed: rec, Scopes: []metric.DeviceScope{metric.ScopeSensor}})
+	s.host.SendRawBatch(t, &metricv1.CommittedBatch{Position: "5", Final: true, Scope: metricv1.DeviceScope_DEVICE_SCOPE_SENSOR, EventsArrowIpc: []byte("bad")})
+	waitFor(t, "a second stream", func() bool { return s.host.Connects() == 2 })
+	if acks := s.host.Acks(); len(acks) != 0 {
+		t.Fatalf("acks = %v", acks)
+	}
+}
