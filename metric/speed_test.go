@@ -12,9 +12,9 @@ import (
 )
 
 func TestSpeedReadingsRoundTrip(t *testing.T) {
-	flag := "late"
+	flag, speedFlag := "late", "unit_mismatch"
 	in := []metric.SpeedReading{
-		{SignalID: "1001", Time: t0, DetectorID: "z1", MPH: 35, KPH: 56},
+		{SignalID: "1001", Time: t0, DetectorID: "z1", MPH: 35, KPH: 70, SpeedFlag: &speedFlag},
 		{SignalID: "a/b", Time: t0.Add(time.Hour), DetectorID: "", MPH: 0, KPH: 0, TimeFlag: &flag},
 	}
 	data, err := metric.EncodeSpeed(in)
@@ -28,7 +28,11 @@ func TestSpeedReadingsRoundTrip(t *testing.T) {
 	if len(out) != 2 || out[0].TimeFlag != nil || out[1].TimeFlag == nil || *out[1].TimeFlag != "late" {
 		t.Fatalf("out = %+v", out)
 	}
+	if out[0].SpeedFlag == nil || *out[0].SpeedFlag != "unit_mismatch" || out[1].SpeedFlag != nil {
+		t.Fatalf("speed flags = %v, %v, want unit_mismatch and nil", out[0].SpeedFlag, out[1].SpeedFlag)
+	}
 	out[1].TimeFlag, in[1].TimeFlag = nil, nil
+	out[0].SpeedFlag, in[0].SpeedFlag = nil, nil
 	if out[0] != in[0] || out[1] != in[1] {
 		t.Fatalf("out = %+v, in = %+v", out, in)
 	}
@@ -54,6 +58,7 @@ func TestDecodeSpeedRefusesAWrongSchema(t *testing.T) {
 		fields := []arrow.Field{
 			{Name: "signal_id", Type: str}, {Name: "event_time", Type: ts}, {Name: "detector_id", Type: str},
 			{Name: "mph", Type: mphType}, {Name: "kph", Type: u32}, {Name: "time_flag", Type: str, Nullable: true},
+			{Name: "speed_flag", Type: str, Nullable: true},
 		}
 		var kept []arrow.Field
 		for _, f := range fields {
@@ -91,6 +96,7 @@ func TestDecodeSpeedRefusesAWrongSchema(t *testing.T) {
 		"no event_time":  full(arrow.PrimitiveTypes.Uint32, "event_time"),
 		"no signal_id":   full(arrow.PrimitiveTypes.Uint32, "signal_id"),
 		"no time_flag":   full(arrow.PrimitiveTypes.Uint32, "time_flag"),
+		"no speed_flag":  full(arrow.PrimitiveTypes.Uint32, "speed_flag"),
 	} {
 		if _, err := metric.DecodeSpeed(data); !errors.Is(err, metric.ErrBadEvents) {
 			t.Errorf("%s: err = %v, want ErrBadEvents", name, err)

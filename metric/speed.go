@@ -26,6 +26,9 @@ type SpeedReading struct {
 	KPH        uint32
 	// TimeFlag is set when the host flagged the reading's time; nil otherwise.
 	TimeFlag *string
+	// SpeedFlag is set when the host flagged the reading's speeds
+	// ("out_of_range", "unit_mismatch"); nil otherwise.
+	SpeedFlag *string
 }
 
 // speedSchema is the committed speed reading row of TYPES.md.
@@ -36,6 +39,7 @@ var speedSchema = arrow.NewSchema([]arrow.Field{
 	{Name: "mph", Type: arrow.PrimitiveTypes.Uint32},
 	{Name: "kph", Type: arrow.PrimitiveTypes.Uint32},
 	{Name: "time_flag", Type: arrow.BinaryTypes.String, Nullable: true},
+	{Name: "speed_flag", Type: arrow.BinaryTypes.String, Nullable: true},
 }, nil)
 
 // EncodeSpeed encodes readings as the Arrow IPC stream a speed CommittedBatch
@@ -53,12 +57,8 @@ func EncodeSpeed(readings []SpeedReading) ([]byte, error) {
 		bld.Field(2).(*array.StringBuilder).Append(r.DetectorID)
 		bld.Field(3).(*array.Uint32Builder).Append(r.MPH)
 		bld.Field(4).(*array.Uint32Builder).Append(r.KPH)
-		flag := bld.Field(5).(*array.StringBuilder)
-		if r.TimeFlag == nil {
-			flag.AppendNull()
-		} else {
-			flag.Append(*r.TimeFlag)
-		}
+		appendOptional(bld.Field(5).(*array.StringBuilder), r.TimeFlag)
+		appendOptional(bld.Field(6).(*array.StringBuilder), r.SpeedFlag)
 	}
 	rec := bld.NewRecordBatch()
 	defer rec.Release()
@@ -120,6 +120,10 @@ func decodeSpeedRecord(rec arrow.RecordBatch) ([]SpeedReading, error) {
 	if err != nil {
 		return nil, err
 	}
+	speedFlag, err := column[*array.String](rec, "speed_flag")
+	if err != nil {
+		return nil, err
+	}
 	unit := at.DataType().(*arrow.TimestampType).Unit
 	out := make([]SpeedReading, int(rec.NumRows()))
 	for i := range out {
@@ -130,10 +134,26 @@ func decodeSpeedRecord(rec arrow.RecordBatch) ([]SpeedReading, error) {
 			SignalID: sig.Value(i), Time: at.Value(i).ToTime(unit).UTC(),
 			DetectorID: det.Value(i), MPH: mph.Value(i), KPH: kph.Value(i),
 		}
-		if !flag.IsNull(i) {
-			f := flag.Value(i)
-			out[i].TimeFlag = &f
-		}
+		out[i].TimeFlag = optional(flag, i)
+		out[i].SpeedFlag = optional(speedFlag, i)
 	}
 	return out, nil
+}
+
+// appendOptional appends *v, or a null when v is nil.
+func appendOptional(b *array.StringBuilder, v *string) {
+	if v == nil {
+		b.AppendNull()
+		return
+	}
+	b.Append(*v)
+}
+
+// optional is row i of a nullable string column: nil for a null.
+func optional(col *array.String, i int) *string {
+	if col.IsNull(i) {
+		return nil
+	}
+	v := col.Value(i)
+	return &v
 }
