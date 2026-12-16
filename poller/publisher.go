@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
-	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -59,10 +56,7 @@ type Publisher struct {
 	provenance bus.Provenance
 	clock      clock.Clock
 
-	mu   sync.Mutex
-	urls string
-	nc   *nats.Conn
-	js   jetstream.JetStream
+	sinkConn
 }
 
 // NewPublisher returns a Publisher with no sink; UseSink gives it one.
@@ -74,55 +68,6 @@ func NewPublisher(opts PublisherOptions) *Publisher {
 	return &Publisher{source: opts.Source, provenance: opts.Provenance, clock: clk}
 }
 
-// UseSink connects to the NATS URLs the sink names. The same URLs keep the
-// current connection; different URLs replace it and close the old one. A
-// bad sink clears the current sink and returns an error wrapping
-// bus.ErrBadSink. An unreachable server is not an error: the connection
-// keeps retrying.
-func (p *Publisher) UseSink(_ context.Context, s *methodv1.Sink) error {
-	urls, err := bus.SinkURLs(s)
-	if err != nil {
-		p.setConn("", nil, nil)
-		return err
-	}
-	p.mu.Lock()
-	same := p.nc != nil && p.urls == urls
-	p.mu.Unlock()
-	if same {
-		return nil
-	}
-	nc, err := nats.Connect(urls, nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1))
-	if err != nil {
-		p.setConn("", nil, nil)
-		return fmt.Errorf("poller: connect sink: %w", err)
-	}
-	js, err := jetstream.New(nc)
-	if err != nil {
-		nc.Close()
-		p.setConn("", nil, nil)
-		return fmt.Errorf("poller: jetstream: %w", err)
-	}
-	p.setConn(urls, nc, js)
-	return nil
-}
-
-// setConn installs a connection, closing the one it replaces.
-func (p *Publisher) setConn(urls string, nc *nats.Conn, js jetstream.JetStream) {
-	p.mu.Lock()
-	old := p.nc
-	p.urls, p.nc, p.js = urls, nc, js
-	p.mu.Unlock()
-	if old != nil && old != nc {
-		old.Close()
-	}
-}
-
-// Close closes the sink connection, if any. A second Close is safe.
-func (p *Publisher) Close() error {
-	p.setConn("", nil, nil)
-	return nil
-}
-
 // Collect fetches endpoint a's data, decodes it and publishes it: a decode
 // error sends the whole body, and each per-record failure its raw record, to
 // the device's failure subject; the events go to its event subject in
@@ -130,9 +75,7 @@ func (p *Publisher) Close() error {
 // events it returns the incoming mark unchanged. With no usable sink it
 // returns ErrNoSink before any fetch.
 func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv1.HighWaterMark, error) {
-	p.mu.Lock()
-	nc, js := p.nc, p.js
-	p.mu.Unlock()
+	nc, js := p.conn()
 	if js == nil {
 		return nil, ErrNoSink
 	}

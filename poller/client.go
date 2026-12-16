@@ -32,6 +32,10 @@
 //     sink, nil included, is handed to UseSink before its controllers are
 //     applied; an error is logged without the sink and the assignment is
 //     still applied;
+//   - a client given a Listener instead of a Collector is a LISTENER method: Hello
+//     says EXECUTION_MODE_LISTENER, nothing is scheduled or collected, and the
+//     Listener gets the whole current assignment after every FullAssignment and
+//     AssignmentChange;
 //   - the token is never logged (decision 9).
 package poller
 
@@ -75,6 +79,10 @@ var ErrNoCollector = errors.New("client: Options.Collector is required")
 // ErrNoMethodID is returned by Run when Options.MethodID is empty.
 var ErrNoMethodID = errors.New("client: Options.MethodID is required")
 
+// ErrCollectorAndListener is returned by Run when Options has both a Collector
+// and a Listener.
+var ErrCollectorAndListener = errors.New("client: Options.Collector and Options.Listener are exclusive")
+
 // Collector collects one assigned signal.
 type Collector interface {
 	Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv1.HighWaterMark, error)
@@ -96,8 +104,12 @@ type Options struct {
 	Dial func(ctx context.Context) (grpc.ClientConnInterface, error)
 	// Token is the poller's bearer token; it is never logged.
 	Token string
-	// Collector collects each assigned signal; required.
+	// Collector collects each assigned signal, making the client a POLLING
+	// method. Exactly one of Collector and Listener is required.
 	Collector Collector
+	// Listener receives the assignment of a LISTENER method: Hello says
+	// EXECUTION_MODE_LISTENER and nothing is scheduled or collected.
+	Listener Listener
 	// Clock times poll intervals and backoff; nil means clock.Real().
 	Clock clock.Clock
 	// Workers is the most collects in flight at once; zero or negative
@@ -119,10 +131,13 @@ type Options struct {
 
 // Client is the poller's coordination client.
 type Client struct {
-	dial       func(ctx context.Context) (grpc.ClientConnInterface, error)
-	token      string
-	collector  Collector
-	sinkUser   SinkUser
+	dial      func(ctx context.Context) (grpc.ClientConnInterface, error)
+	token     string
+	collector Collector
+	sinkUser  SinkUser
+	listener  Listener
+	// listening is the held assignment of a Listener; guarded by mu.
+	listening  listenerState
 	clock      clock.Clock
 	workers    chan struct{}
 	minBackoff time.Duration
@@ -172,6 +187,8 @@ func New(opts Options) *Client {
 		dial:         opts.Dial,
 		token:        opts.Token,
 		collector:    opts.Collector,
+		listener:     opts.Listener,
+		listening:    listenerState{endpoints: map[string]*methodv1.Endpoint{}},
 		sinkUser:     sinkUser,
 		clock:        opts.Clock,
 		workers:      make(chan struct{}, opts.Workers),
@@ -193,7 +210,10 @@ func (c *Client) Run(ctx context.Context) error {
 	if c.dial == nil {
 		return ErrNoDial
 	}
-	if c.collector == nil {
+	if c.collector != nil && c.listener != nil {
+		return ErrCollectorAndListener
+	}
+	if c.collector == nil && c.listener == nil {
 		return ErrNoCollector
 	}
 	if c.methodID == "" {
@@ -252,6 +272,14 @@ func (c *Client) wait(ctx context.Context, d time.Duration) bool {
 func (c *Client) Assignment() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.listener != nil {
+		ids := make([]string, 0, len(c.listening.endpoints))
+		for id := range c.listening.endpoints {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		return ids
+	}
 	ids := make([]string, 0, len(c.signals))
 	for id := range c.signals {
 		ids = append(ids, id)

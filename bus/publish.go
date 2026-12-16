@@ -12,6 +12,10 @@ import (
 // HTTP. It matches the core's collection method name.
 const MethodHTTPPull = "http_pull"
 
+// MethodUDPListen is the HeaderMethod value for readings received on a UDP
+// listener.
+const MethodUDPListen = "udp_listen"
+
 // Provenance names who produced a published message: the collection
 // method and the decoder.
 type Provenance struct {
