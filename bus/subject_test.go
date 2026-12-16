@@ -190,3 +190,23 @@ func TestFailSubjectEmptyIDErrors(t *testing.T) {
 		t.Fatalf("FailSubject(\"\") = %q, want empty on error", got)
 	}
 }
+
+func TestSpeedSubjectFormat(t *testing.T) {
+	if SpeedPrefix != "speed" || SpeedWildcard != "speed.>" {
+		t.Fatalf("SpeedPrefix = %q, SpeedWildcard = %q", SpeedPrefix, SpeedWildcard)
+	}
+	for id, want := range map[string]string{"7115": "speed.7115", "Main St.12": "speed.Main%20St%2E12", "A*B>C": "speed.A%2AB%3EC"} {
+		got, err := SpeedSubject(id)
+		if err != nil || got != want {
+			t.Errorf("SpeedSubject(%q) = %q, %v; want %q", id, got, err, want)
+		}
+		ev, err := EventSubject(id)
+		if err != nil || ev[len(EventPrefix):] != got[len(SpeedPrefix):] {
+			t.Errorf("speed and event subjects of %q use different tokens: %q %q", id, got, ev)
+		}
+	}
+	got, err := SpeedSubject("")
+	if !errors.Is(err, ErrEmptySignalID) || got != "" {
+		t.Fatalf("SpeedSubject(\"\") = %q, %v; want ErrEmptySignalID", got, err)
+	}
+}

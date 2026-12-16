@@ -12,12 +12,16 @@ import (
 const (
 	EventPrefix = "cel"
 	FailPrefix  = "cel_fail"
+	// SpeedPrefix is the prefix of per-vehicle speed readings of a signal's
+	// roadside sensors.
+	SpeedPrefix = "speed"
 )
 
 // Stream wildcards covering every signal's event and failure subjects.
 const (
 	EventWildcard = EventPrefix + ".>"
 	FailWildcard  = FailPrefix + ".>"
+	SpeedWildcard = SpeedPrefix + ".>"
 )
 
 // ErrEmptySignalID reports a subject requested for an empty signal ID.
@@ -56,6 +60,11 @@ func EventSubject(id string) (string, error) {
 // FailSubject returns the decode-failure subject for a signal ID.
 func FailSubject(id string) (string, error) {
 	return subject(FailPrefix, id)
+}
+
+// SpeedSubject returns the speed reading subject for a signal ID.
+func SpeedSubject(id string) (string, error) {
+	return subject(SpeedPrefix, id)
 }
 
 func subject(prefix, id string) (string, error) {
