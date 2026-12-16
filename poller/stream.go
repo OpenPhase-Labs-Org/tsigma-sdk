@@ -36,10 +36,14 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 		return false
 	}
 
+	mode := methodv1.ExecutionMode_EXECUTION_MODE_POLLING
+	if c.listener != nil {
+		mode = methodv1.ExecutionMode_EXECUTION_MODE_LISTENER
+	}
 	sent := c.heldMarks()
 	hello := &methodv1.ConnectRequest{Payload: &methodv1.ConnectRequest_Hello{Hello: &methodv1.Hello{
 		MethodId:      c.methodID,
-		ExecutionMode: methodv1.ExecutionMode_EXECUTION_MODE_POLLING,
+		ExecutionMode: mode,
 		Description:   c.description,
 		Version:       c.version,
 		HeldMarks:     sent,
@@ -72,11 +76,19 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 				ob = c.openOutbox(sent)
 				go c.sendLoop(sctx, stream, ob, senderDone)
 			}
-			c.useSink(ctx, full.GetSink())
-			c.applyFull(ctx, full.GetEndpoints())
+			if c.listener != nil {
+				c.assignFull(ctx, full)
+			} else {
+				c.useSink(ctx, full.GetSink())
+				c.applyFull(ctx, full.GetEndpoints())
+			}
 		}
 		if change := resp.GetAssignmentChange(); change != nil {
-			c.applyChange(ctx, change.GetUpserted(), change.GetRemoved())
+			if c.listener != nil {
+				c.assignChange(ctx, change.GetUpserted(), change.GetRemoved())
+			} else {
+				c.applyChange(ctx, change.GetUpserted(), change.GetRemoved())
+			}
 		}
 		if rej := resp.GetMarkRejected(); rej != nil {
 			slog.Warn("client: mark rejected", "signal_id", rej.GetDeviceId(), "reason", rej.GetReason())

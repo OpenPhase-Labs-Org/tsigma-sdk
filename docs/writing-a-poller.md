@@ -198,5 +198,40 @@ TLS, your own clock), build the client yourself with `poller.New(poller.Options{
 
 - Any `Collector` works; it does not have to be a `Publisher`.
 - If it also implements `SinkUser`, it is given the host's sink before any collection starts.
-- `Run` returns `ErrNoMethodID`, `ErrNoDial` or `ErrNoCollector` before it dials if a required
+- `Run` returns `ErrNoMethodID`, `ErrNoDial` or `ErrNoCollector` (or `ErrCollectorAndListener`) before it dials if a required
   option is missing.
+
+## A listener method
+
+A method whose devices send to it (a roadside speed sensor sending UDP, say) does not poll. Give
+`poller.New` a `Listener` in `Options.Listener` instead of a `Collector`; exactly one of the two
+is required (`Run` returns `ErrCollectorAndListener` for both, `ErrNoCollector` for neither).
+
+- Hello says `EXECUTION_MODE_LISTENER`. The token, backoff and reconnects work as for a poller.
+- Nothing is scheduled and nothing is collected. After each `FullAssignment` and each
+  `AssignmentChange` the client calls `Listener.Assign(ctx, poller.Assignment)` with the whole
+  current state: `Endpoints` (sorted by device id), the `Sink` and the `listener_config` `Config`.
+  `Assign` is idempotent: keep a receiver that is already open and open or close the rest. It runs
+  on the receive goroutine, so it returns promptly. An error is logged and the stream stays up.
+- The held endpoints survive a dropped stream; the next `FullAssignment` replaces them.
+- `Client.ReportFailure(deviceID, reason)` and `Client.ReportMark(deviceID, mark)` go on the open
+  stream, or are held while it is down. A mark is sent only after the sink has acknowledged every
+  event it covers.
+
+### Publishing speed readings
+
+`poller.NewSpeedPublisher` publishes roadside speed readings to the sink:
+
+```go
+sp := poller.NewSpeedPublisher(poller.SpeedPublisherOptions{
+    Provenance: bus.Provenance{Method: bus.MethodUDPListen, Decoder: "wavetronix"},
+})
+// in Listener.Assign: sp.UseSink(ctx, a.Sink)
+err := sp.Publish(ctx, signalID, []bus.SpeedReading{{Time: rx.UTC(), DetectorID: tag, MPH: mph, KPH: kph}})
+```
+
+`Publish` splits the readings into `SpeedEventBatch` messages that fit the server's max payload
+(`bus.BuildSpeed`), publishes each to `bus.SpeedSubject(signalID)` with the provenance headers and
+returns once every one is acknowledged. Readings are carried as the sensor reported them: never
+clamped, derived or dropped. A sensor that sends no time is stamped with the receive time in UTC.
+With no usable sink `Publish` returns `ErrNoSink`.
