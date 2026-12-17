@@ -175,6 +175,14 @@ workers: 200
 
 `settings.Settings` logs its token as `REDACTED`. Never log the token yourself.
 
+## Collecting on request
+
+An operator can ask for a device's data sooner than its schedule. The host then sends
+`CollectNow` for that device, and the SDK calls your `Collect` once at once, from the mark
+it holds. If that device is already being collected, that collection is the answer, so
+your `Collect` never runs twice at a time for one device. The result is reported as usual,
+and the device's schedule does not move. You write nothing for this.
+
 ## Operator settings
 
 The four settings above start the process. A poller can also declare settings the operator
