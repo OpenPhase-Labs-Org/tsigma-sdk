@@ -173,6 +173,26 @@ type Plugin struct {
 	// Configs, when set, fetches signal configuration over the plugin's own
 	// connection; the client binds it when it dials.
 	Configs *Configs
+	// SettingsSchema is a JSON Schema object, as JSON text, declaring the
+	// plugin's operator-managed settings (Contract ADR-0028). With it the
+	// host seeds the defaults the schema names, renders an admin form and
+	// sends the stored values to OnSettings after Start on every connection
+	// and after each change. Empty: the plugin has no settings.
+	SettingsSchema string
+	// OnSettings takes the settings the host sends. It must validate them,
+	// apply them only when they are good and return an error otherwise, which
+	// is sent to the operator: the plugin keeps the values it had, and the
+	// error must not repeat a secret value. It is required with
+	// SettingsSchema and refused without it. It runs on the stream's receive
+	// loop, so the next message waits for it; keep it quick.
+	OnSettings func(ctx context.Context, s Settings) error
+}
+
+// Settings is one set of settings the host sent: the values, as decoded from
+// JSON (numbers are float64), and their revision.
+type Settings struct {
+	Values   map[string]any
+	Revision uint64
 }
 
 // InvalidArgument wraps err so a report's end carries INVALID_ARGUMENT.

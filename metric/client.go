@@ -121,6 +121,9 @@ func (c *Client) check() error {
 	if c.plugin.ID == "" {
 		return ErrNoPlugin
 	}
+	if err := c.plugin.checkSettings(); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, r := range c.plugin.Reports {
 		if r.Name == "" || r.Run == nil || seen[r.Name] {
@@ -191,6 +194,8 @@ func (c *Client) hello() (*metricv1.Hello, error) {
 		Description: p.Description,
 		Version:     p.Version,
 		Scopes:      p.Scopes,
+
+		SettingsSchema: p.SettingsSchema,
 	}
 	for _, e := range p.Events {
 		h.Events = append(h.Events, &metricv1.EventSelector{Code: e.Code, Params: e.Params})
@@ -308,6 +313,11 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 		case *metricv1.ConnectResponse_GenerateCall:
 			if err := s.startCall(p.GenerateCall); err != nil {
 				slog.Warn("metric: bad report call; ending the stream", "err", err)
+				return progressed
+			}
+		case *metricv1.ConnectResponse_Settings:
+			if err := s.handleSettings(p.Settings); err != nil {
+				slog.Warn("metric: send settings result; ending the stream", "err", err)
 				return progressed
 			}
 		case *metricv1.ConnectResponse_CancelGenerate:
