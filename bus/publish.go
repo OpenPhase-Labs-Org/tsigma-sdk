@@ -21,12 +21,24 @@ const MethodUDPListen = "udp_listen"
 type Provenance struct {
 	Method  string
 	Decoder string
+	// Device, when known, is what the device's own data said about it.
+	Device Device
 }
 
-// Publish sends one message to subject with the provenance and OpenPhase
-// version headers and waits for its ack. A non-empty reason adds
+// Publish sends one message to subject with the provenance, device and
+// OpenPhase version headers and waits for its ack. A non-empty reason adds
 // HeaderFailure.
 func Publish(ctx context.Context, js jetstream.JetStream, p Provenance, subject string, data []byte, reason string) error {
+	h := provenanceHeaders(p, reason)
+	if _, err := js.PublishMsg(ctx, &nats.Msg{Subject: subject, Data: data, Header: h}); err != nil {
+		return fmt.Errorf("bus: publish %s: %w", subject, err)
+	}
+	return nil
+}
+
+// provenanceHeaders returns the headers of a message published with p; a
+// non-empty reason adds HeaderFailure.
+func provenanceHeaders(p Provenance, reason string) nats.Header {
 	h := nats.Header{}
 	h.Set(HeaderMethod, p.Method)
 	h.Set(HeaderDecoder, p.Decoder)
@@ -34,8 +46,6 @@ func Publish(ctx context.Context, js jetstream.JetStream, p Provenance, subject 
 	if reason != "" {
 		h.Set(HeaderFailure, reason)
 	}
-	if _, err := js.PublishMsg(ctx, &nats.Msg{Subject: subject, Data: data, Header: h}); err != nil {
-		return fmt.Errorf("bus: publish %s: %w", subject, err)
-	}
-	return nil
+	p.Device.setHeaders(h)
+	return h
 }

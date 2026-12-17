@@ -42,6 +42,15 @@ type Source interface {
 	Decode(body []byte, ep *methodv1.Endpoint, now time.Time) ([]bus.Event, []Failure, error)
 }
 
+// DeviceDecoder is a Source whose data also says what the device is: its IP
+// and MAC address and the phases it has in use, as a file header does. When
+// the Source passed to a Publisher implements it, the Publisher calls
+// DecodeDevice in place of Decode and sends the device in the headers of
+// each event message.
+type DeviceDecoder interface {
+	DecodeDevice(body []byte, ep *methodv1.Endpoint, now time.Time) ([]bus.Event, []Failure, bus.Device, error)
+}
+
 // PublisherOptions configures a Publisher. A nil Clock means clock.Real().
 type PublisherOptions struct {
 	Source     Source
@@ -94,7 +103,7 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 	if err != nil {
 		return nil, err
 	}
-	events, failures, err := p.source.Decode(body, a, now)
+	events, failures, device, err := p.decode(body, a, now)
 	if err != nil {
 		if perr := bus.Publish(ctx, js, p.provenance, failSubj, body, err.Error()); perr != nil {
 			return nil, errors.Join(err, perr)
@@ -114,6 +123,8 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 	if limit <= 0 {
 		limit = fallbackMaxPayload
 	}
+	evProv := p.provenance
+	evProv.Device = device
 	batches, err := bus.Build(deviceID, events, limit-headerRoom)
 	if err != nil {
 		return nil, fmt.Errorf("poller: build batches: %w", err)
@@ -123,11 +134,21 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 		if err != nil {
 			return nil, fmt.Errorf("poller: marshal batch: %w", err)
 		}
-		if err := bus.Publish(ctx, js, p.provenance, evSubj, data, ""); err != nil {
+		if err := bus.Publish(ctx, js, evProv, evSubj, data, ""); err != nil {
 			return nil, err
 		}
 	}
 	return markOf(events), nil
+}
+
+// decode decodes body with DecodeDevice when the source is a DeviceDecoder,
+// and with Decode otherwise.
+func (p *Publisher) decode(body []byte, a *methodv1.Endpoint, now time.Time) ([]bus.Event, []Failure, bus.Device, error) {
+	if dd, ok := p.source.(DeviceDecoder); ok {
+		return dd.DecodeDevice(body, a, now)
+	}
+	events, failures, err := p.source.Decode(body, a, now)
+	return events, failures, bus.Device{}, err
 }
 
 // markOf returns the mark covering events: the latest event time (UTC)
