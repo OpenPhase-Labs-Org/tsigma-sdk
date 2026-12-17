@@ -38,6 +38,8 @@
 //     says EXECUTION_MODE_LISTENER, nothing is scheduled or collected, and the
 //     Listener gets the whole current assignment after every FullAssignment and
 //     AssignmentChange;
+//   - a CollectNow from the core starts one collect of an assigned signal
+//     at once, unless one is running, and leaves its schedule unchanged;
 //   - with Options.SettingsSchema, Hello declares the method's settings;
 //     each Settings the core sends is given to OnSettings between
 //     collections and answered with a SettingsResult, which a stream that

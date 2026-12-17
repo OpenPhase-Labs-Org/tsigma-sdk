@@ -104,6 +104,9 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 				slog.Debug("client: send settings result", "err", err)
 			}
 		}
+		if now := resp.GetCollectNow(); now != nil {
+			c.collectNow(ctx, now.GetDeviceId())
+		}
 		if rej := resp.GetMarkRejected(); rej != nil {
 			slog.Warn("client: mark rejected", "signal_id", rej.GetDeviceId(), "reason", rej.GetReason())
 			c.rejectMark(rej.GetDeviceId())

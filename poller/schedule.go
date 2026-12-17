@@ -288,3 +288,23 @@ func (c *Client) doneCollecting(s *signalState) {
 	s.collecting = false
 	c.mu.Unlock()
 }
+
+// collectNow starts one collect of signal id outside its schedule
+// (Contract ADR-0029), unless one is already running, which answers the
+// request. An id the client does not collect is ignored. The schedule is
+// unchanged.
+func (c *Client) collectNow(ctx context.Context, id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.signals[id]
+	if !ok {
+		slog.Debug("client: collect now for a signal not assigned", "signal_id", id)
+		return
+	}
+	if s.collecting {
+		return
+	}
+	s.collecting = true
+	c.wg.Add(1)
+	go c.collect(ctx, s, s.a)
+}
