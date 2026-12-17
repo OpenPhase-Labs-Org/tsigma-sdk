@@ -18,7 +18,9 @@
 //   - each collect has a deadline of the endpoint's poll_timeout, or
 //     DefaultPollTimeout when it carries no positive one, timed on the
 //     injected clock (decision 18);
-//   - a successful collect is reported as a MarkReport for its device; a
+//   - a successful collect's mark, its last event time capped at the
+//     client's clock, is kept for the signal's next collect and reported as
+//     a MarkReport for its device; a
 //     failed collect, or one whose deadline passed, is reported as a
 //     CollectFailure carrying the error text;
 //   - while no stream has delivered its FullAssignment the client keeps
