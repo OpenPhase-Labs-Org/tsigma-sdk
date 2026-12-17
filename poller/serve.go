@@ -13,6 +13,10 @@ import (
 // Info describes the running method to the host in its Hello.
 type Info struct {
 	Description, Version string
+	// SettingsSchema and OnSettings are the method's operator settings;
+	// see Options.SettingsSchema and Options.OnSettings.
+	SettingsSchema string
+	OnSettings     func(ctx context.Context, s Settings) error
 }
 
 // Serve dials s.Host with insecure transport credentials and runs a Client
@@ -34,6 +38,9 @@ func Serve(ctx context.Context, s settings.Settings, c Collector, info Info) err
 		MethodID:    s.MethodID,
 		Description: info.Description,
 		Version:     info.Version,
+
+		SettingsSchema: info.SettingsSchema,
+		OnSettings:     info.OnSettings,
 	})
 	return client.Run(ctx)
 }

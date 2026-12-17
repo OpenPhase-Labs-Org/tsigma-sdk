@@ -38,6 +38,10 @@
 //     says EXECUTION_MODE_LISTENER, nothing is scheduled or collected, and the
 //     Listener gets the whole current assignment after every FullAssignment and
 //     AssignmentChange;
+//   - with Options.SettingsSchema, Hello declares the method's settings;
+//     each Settings the core sends is given to OnSettings between
+//     collections and answered with a SettingsResult, which a stream that
+//     ends first drops (the core sends the settings again on the next);
 //   - the token is never logged (decision 9).
 package poller
 
@@ -129,6 +133,27 @@ type Options struct {
 	Description string
 	// Version is the method build version sent in Hello.
 	Version string
+	// SettingsSchema is a JSON Schema object, as JSON text, declaring the
+	// method's operator-managed settings (Contract ADR-0028), sent in
+	// Hello. With it the core seeds the defaults the schema names and sends
+	// the stored values to OnSettings on every stream and after each
+	// change. Empty: the method has no settings.
+	SettingsSchema string
+	// OnSettings takes the settings the core sends. It must validate them,
+	// apply them only when they are good and return an error otherwise,
+	// which is sent to the operator: the method keeps the values it had,
+	// and the error must not repeat a secret value. It is required with
+	// SettingsSchema and refused without it. It runs between collections:
+	// no Collect is in flight while it runs, and none starts until it
+	// returns.
+	OnSettings func(ctx context.Context, s Settings) error
+}
+
+// Settings is one set of settings the core sent: the values, as decoded
+// from JSON (numbers are float64), and their revision.
+type Settings struct {
+	Values   map[string]any
+	Revision uint64
 }
 
 // Client is the poller's coordination client.
@@ -149,6 +174,13 @@ type Client struct {
 	methodID    string
 	description string
 	version     string
+	// settingsSchema and onSettings are Options.SettingsSchema and
+	// Options.OnSettings.
+	settingsSchema string
+	onSettings     func(ctx context.Context, s Settings) error
+	// applying is held for writing while OnSettings runs and for reading
+	// by every Collect, so settings change only between collections.
+	applying sync.RWMutex
 
 	// wg counts signal loops and collects, so Run returns only after all
 	// of them have.
@@ -186,22 +218,24 @@ func New(opts Options) *Client {
 	}
 	sinkUser, _ := opts.Collector.(SinkUser)
 	return &Client{
-		dial:         opts.Dial,
-		token:        opts.Token,
-		collector:    opts.Collector,
-		listener:     opts.Listener,
-		listening:    listenerState{endpoints: map[string]*methodv1.Endpoint{}},
-		sinkUser:     sinkUser,
-		clock:        opts.Clock,
-		workers:      make(chan struct{}, opts.Workers),
-		minBackoff:   opts.MinBackoff,
-		maxBackoff:   opts.MaxBackoff,
-		methodID:     opts.MethodID,
-		description:  opts.Description,
-		version:      opts.Version,
-		signals:      map[string]*signalState{},
-		held:         map[string]*methodv1.MarkReport{},
-		heldFailures: map[string]*methodv1.CollectFailure{},
+		dial:           opts.Dial,
+		token:          opts.Token,
+		collector:      opts.Collector,
+		listener:       opts.Listener,
+		listening:      listenerState{endpoints: map[string]*methodv1.Endpoint{}},
+		sinkUser:       sinkUser,
+		clock:          opts.Clock,
+		workers:        make(chan struct{}, opts.Workers),
+		minBackoff:     opts.MinBackoff,
+		maxBackoff:     opts.MaxBackoff,
+		methodID:       opts.MethodID,
+		description:    opts.Description,
+		version:        opts.Version,
+		settingsSchema: opts.SettingsSchema,
+		onSettings:     opts.OnSettings,
+		signals:        map[string]*signalState{},
+		held:           map[string]*methodv1.MarkReport{},
+		heldFailures:   map[string]*methodv1.CollectFailure{},
 	}
 }
 
@@ -220,6 +254,9 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	if c.methodID == "" {
 		return ErrNoMethodID
+	}
+	if err := c.checkSettings(); err != nil {
+		return err
 	}
 	defer c.wg.Wait()
 

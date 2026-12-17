@@ -47,6 +47,8 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 		Description:   c.description,
 		Version:       c.version,
 		HeldMarks:     sent,
+
+		SettingsSchema: c.settingsSchema,
 	}}}
 	if err := stream.Send(hello); err != nil {
 		// The stream's real status comes from Recv.
@@ -88,6 +90,18 @@ func (c *Client) stream(ctx context.Context, cc grpc.ClientConnInterface) bool {
 				c.assignChange(ctx, change.GetUpserted(), change.GetRemoved())
 			} else {
 				c.applyChange(ctx, change.GetUpserted(), change.GetRemoved())
+			}
+		}
+		if st := resp.GetSettings(); st != nil {
+			// Once the outbox is open its sendLoop is the only caller of
+			// stream.Send, so the answer is queued; before that this
+			// goroutine is the only sender.
+			req := settingsRequest(c.applySettings(sctx, st))
+			if ob != nil {
+				c.enqueue(req)
+			} else if err := stream.Send(req); err != nil {
+				// The stream's real status comes from the next Recv.
+				slog.Debug("client: send settings result", "err", err)
 			}
 		}
 		if rej := resp.GetMarkRejected(); rej != nil {
