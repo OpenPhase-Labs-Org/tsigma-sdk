@@ -198,6 +198,7 @@ func (c *Client) collect(ctx context.Context, s *signalState, a *methodv1.Endpoi
 	if mark == nil {
 		return
 	}
+	mark = capMark(mark, c.clock.Now())
 	c.keepMark(ctx, s, a, mark)
 	c.report(&methodv1.MarkReport{DeviceId: a.GetDeviceId(), Mark: mark})
 }
@@ -251,6 +252,21 @@ func (c *Client) keepMark(ctx context.Context, s *signalState, a *methodv1.Endpo
 	kept := proto.Clone(a).(*methodv1.Endpoint)
 	kept.HighWaterMark = proto.Clone(mark).(*methodv1.HighWaterMark)
 	s.a = kept
+}
+
+// capMark returns mark with a last event time after now replaced by now,
+// so a controller clock running ahead cannot move the next collect past real
+// time and skip the events logged once its clock is corrected (Python TSIGMA
+// WATCHDOG 2.2; the core caps the marks it stores the same way). A mark
+// needing no cap is returned as is; one that does is copied.
+func capMark(mark *methodv1.HighWaterMark, now time.Time) *methodv1.HighWaterMark {
+	ts := mark.GetLastEventTimestamp()
+	if ts == nil || !ts.AsTime().After(now) {
+		return mark
+	}
+	capped := proto.Clone(mark).(*methodv1.HighWaterMark)
+	capped.LastEventTimestamp = timestamppb.New(now)
+	return capped
 }
 
 // rejectMark resets signal id to the last assignment the core sent for

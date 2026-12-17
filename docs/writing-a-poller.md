@@ -76,7 +76,9 @@ controllers. Document the keys your poller reads so the administrator can fill t
 
 `Fetch` reads the controller's raw log and returns the bytes exactly as received. Use
 `ep.GetHighWaterMark().GetLastEventTimestamp()` to ask only for what is new, if your controller
-supports that.
+supports that. That time is never later than the poller's own clock: if a controller's clock runs
+ahead, the SDK and the host both cap the mark at the current time, so nothing logged after the
+clock is corrected is skipped.
 
 - Pass `ctx` to every network call. The SDK cancels it when the collection's deadline passes.
 - An error from `Fetch` fails the collection. Nothing is published, `Decode` is not called, and
