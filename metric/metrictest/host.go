@@ -63,6 +63,7 @@ type Host struct {
 	hellos   []*metricv1.Hello
 	acks     []string
 	healths  []*metricv1.Health
+	setRes   []*metricv1.SettingsResult
 	results  map[string]*Result
 	nextCall int
 	badAuth  int
@@ -215,6 +216,8 @@ func (h *Host) receive(msg *metricv1.ConnectRequest) {
 		h.acks = append(h.acks, p.Ack.GetPosition())
 	case *metricv1.ConnectRequest_Health:
 		h.healths = append(h.healths, p.Health)
+	case *metricv1.ConnectRequest_SettingsResult:
+		h.setRes = append(h.setRes, p.SettingsResult)
 	case *metricv1.ConnectRequest_GenerateReply:
 		h.reply(p.GenerateReply)
 	}
@@ -389,6 +392,37 @@ func (h *Host) Healths() []*metricv1.Health {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return append([]*metricv1.Health(nil), h.healths...)
+}
+
+// SendSettings sends the plugin a Settings message.
+func (h *Host) SendSettings(t *testing.T, values map[string]any, revision uint64) {
+	t.Helper()
+	v, err := structpb.NewStruct(values)
+	if err != nil {
+		t.Fatalf("metrictest: settings values: %v", err)
+	}
+	if err := h.send(&metricv1.ConnectResponse{Payload: &metricv1.ConnectResponse_Settings{
+		Settings: &metricv1.Settings{Values: v, Revision: revision},
+	}}); err != nil {
+		t.Fatalf("metrictest: send settings: %v", err)
+	}
+}
+
+// WaitSettingsResult waits until n SettingsResult messages have arrived and
+// returns the latest.
+func (h *Host) WaitSettingsResult(t *testing.T, n int) *metricv1.SettingsResult {
+	t.Helper()
+	h.waitUntil(t, fmt.Sprintf("settings result number %d", n), func() bool { return len(h.setRes) >= n })
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.setRes[len(h.setRes)-1]
+}
+
+// SettingsResults returns every SettingsResult received.
+func (h *Host) SettingsResults() []*metricv1.SettingsResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]*metricv1.SettingsResult(nil), h.setRes...)
 }
 
 // StartCall sends a GenerateCall and returns its call id; WaitCall returns the
