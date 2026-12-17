@@ -100,6 +100,23 @@ clock is corrected is skipped.
 
 Returning zero events is not an error. The mark simply stays where it was.
 
+### `DecodeDevice` (optional)
+
+Some formats say what the device is, as the ASC/3 log header does. If yours does, implement
+`poller.DeviceDecoder` as well as `Source`:
+
+```go
+func (s mySource) DecodeDevice(body []byte, ep *methodv1.Endpoint, now time.Time) ([]bus.Event, []poller.Failure, bus.Device, error)
+```
+
+The publisher then calls `DecodeDevice` instead of `Decode`. It sends the `bus.Device{IP, MAC,
+PhasesInUse}` you return as the `Tsigma-Device-Ip`, `Tsigma-Device-Mac` and
+`Tsigma-Phases-In-Use` headers of each event message. The core compares them with what it
+knows of the signal: a new MAC address or a changed set of phases raises an alert. Leave a
+field empty when the data does not say. A field that does not parse is not sent. When a body
+holds several files, return the device of the newest one. Never put a software or firmware
+version in a `Device`.
+
 ## What the SDK does with them
 
 `poller.NewPublisher` wraps your `Source`:
