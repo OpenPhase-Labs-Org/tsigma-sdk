@@ -109,6 +109,7 @@ type fakeCore struct {
 	hellos   []*methodv1.Hello
 	reports  []*methodv1.MarkReport
 	failures []*methodv1.CollectFailure
+	setRes   []*methodv1.SettingsResult
 	notHello int
 	current  *fakeCoreStream
 	conns    []*grpc.ClientConn
@@ -219,6 +220,11 @@ func (c *fakeCore) Connect(stream methodv1.MethodService_ConnectServer) error {
 			if mr := req.GetMarkReport(); mr != nil {
 				c.mu.Lock()
 				c.reports = append(c.reports, proto.Clone(mr).(*methodv1.MarkReport))
+				c.mu.Unlock()
+			}
+			if sr := req.GetSettingsResult(); sr != nil {
+				c.mu.Lock()
+				c.setRes = append(c.setRes, proto.Clone(sr).(*methodv1.SettingsResult))
 				c.mu.Unlock()
 			}
 			if pf := req.GetCollectFailure(); pf != nil {

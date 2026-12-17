@@ -175,6 +175,40 @@ workers: 200
 
 `settings.Settings` logs its token as `REDACTED`. Never log the token yourself.
 
+## Operator settings
+
+The four settings above start the process. A poller can also declare settings the operator
+changes while it runs, such as a request timeout. TSIGMA stores them, shows them on its plugin
+settings page and sends them to the poller (Contract ADR-0028).
+
+Declare them with a JSON Schema object and a handler, in `poller.Info` for `Serve` or in
+`poller.Options`:
+
+```go
+info := poller.Info{
+	Description:    "acme poller",
+	Version:        "1.2.0",
+	SettingsSchema: `{"type":"object","properties":{"timeout_s":{"type":"integer","default":5}}}`,
+	OnSettings: func(ctx context.Context, s poller.Settings) error {
+		v, ok := s.Values["timeout_s"].(float64) // JSON numbers are float64
+		if !ok || v < 1 || v > 60 {
+			return errors.New("timeout_s must be 1 to 60")
+		}
+		src.SetTimeout(time.Duration(v) * time.Second)
+		return nil
+	},
+}
+```
+
+- The host sends the stored values when the poller connects and again after each change.
+  On the first connection they are the defaults your schema names.
+- `OnSettings` runs between collections. No `Collect` is in flight while it runs, and none
+  starts until it returns, so keep it quick.
+- Return an error to refuse the values. The poller keeps the values it had, and the host shows
+  your error to the operator. Never put a secret value in that error.
+- A schema without `OnSettings`, `OnSettings` without a schema, or a schema that is not a JSON
+  object makes `Run` return `ErrBadSettings` before it dials.
+
 ## Identity: the method id and the token
 
 Both values come from TSIGMA's administrator, never from your code.
@@ -218,7 +252,7 @@ TLS, your own clock), build the client yourself with `poller.New(poller.Options{
 - Any `Collector` works; it does not have to be a `Publisher`.
 - If it also implements `SinkUser`, it is given the host's sink before any collection starts.
 - `Run` returns `ErrNoMethodID`, `ErrNoDial` or `ErrNoCollector` (or `ErrCollectorAndListener`) before it dials if a required
-  option is missing.
+  option is missing, and `ErrBadSettings` for unusable settings options.
 
 ## A listener method
 

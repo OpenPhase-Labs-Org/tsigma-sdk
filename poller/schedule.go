@@ -210,6 +210,9 @@ func (c *Client) collect(ctx context.Context, s *signalState, a *methodv1.Endpoi
 // the collector gave; a successful one keeps its mark, so collected data
 // is never withheld. The timer is stopped when Collect returns first.
 func (c *Client) collectWithDeadline(ctx context.Context, a *methodv1.Endpoint) (*methodv1.HighWaterMark, error) {
+	// Settings change only between collections.
+	c.applying.RLock()
+	defer c.applying.RUnlock()
 	cctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	timer := c.clock.NewTimer(pollTimeout(a))
