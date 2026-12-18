@@ -117,6 +117,22 @@ field empty when the data does not say. A field that does not parse is not sent.
 holds several files, return the device of the newest one. Never put a software or firmware
 version in a `Device`.
 
+### `Commit` (optional)
+
+A source that removes or rotates what it read, such as a file poller that deletes the files it
+downloaded, must not do it in `Fetch`. If the publish then fails, the data is gone. Implement
+`poller.Committer` and do it there instead:
+
+```go
+func (s mySource) Commit(ctx context.Context, ep *methodv1.Endpoint, body []byte)
+```
+
+The publisher calls `Commit` with the body `Fetch` returned. It does so only after JetStream has
+acknowledged every event and failure of the collection, before the mark is reported. It never
+calls it when `Fetch`, `Decode` or a publish fails. `Commit` returns nothing: log what you could
+not do, since the collection has already succeeded. Data you leave behind is fetched again by a
+later collection, so drop the events before the mark in `Decode`.
+
 ## What the SDK does with them
 
 `poller.NewPublisher` wraps your `Source`:
@@ -141,7 +157,8 @@ For each collection, the publisher does these steps in order:
 3. Packs the events into OpenPhase `CompactEventBatch` messages that fit within the NATS server's
    payload limit, and publishes them to `cel.<device id>`.
 4. Waits until JetStream has acknowledged every message.
-5. Returns the new mark: the latest event time and the highest sequence. The SDK reports it to
+5. Calls `Commit` if the source is a `poller.Committer`.
+6. Returns the new mark: the latest event time and the highest sequence. The SDK reports it to
    the host, which hands it back to you on the next collection.
 
 A device id containing anything other than letters, digits, `_` or `-` is percent-encoded in the

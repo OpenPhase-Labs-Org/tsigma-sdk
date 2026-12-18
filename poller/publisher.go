@@ -51,6 +51,16 @@ type DeviceDecoder interface {
 	DecodeDevice(body []byte, ep *methodv1.Endpoint, now time.Time) ([]bus.Event, []Failure, bus.Device, error)
 }
 
+// Committer is a Source that acts once a collection is safely published, as a
+// file source deletes the files it read. The Publisher calls Commit with the
+// body Fetch returned, after every event batch and failure of the collection is
+// acknowledged by JetStream, before Collect returns the mark. It is not called
+// when Fetch, Decode or any publish fails. Commit has no error: what it fails to
+// do, it logs, and the collection still succeeds.
+type Committer interface {
+	Commit(ctx context.Context, ep *methodv1.Endpoint, body []byte)
+}
+
 // PublisherOptions configures a Publisher. A nil Clock means clock.Real().
 type PublisherOptions struct {
 	Source     Source
@@ -81,7 +91,8 @@ func NewPublisher(opts PublisherOptions) *Publisher {
 // error sends the whole body, and each per-record failure its raw record, to
 // the device's failure subject; the events go to its event subject in
 // batches. It returns the mark only after every publish is acked; with no
-// events it returns the incoming mark unchanged. With no usable sink it
+// events it returns the incoming mark unchanged. A Source that is a Committer
+// has Commit called once everything is acked. With no usable sink it
 // returns ErrNoSink before any fetch.
 func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv1.HighWaterMark, error) {
 	nc, js := p.conn()
@@ -116,6 +127,7 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 		}
 	}
 	if len(events) == 0 {
+		p.commit(ctx, a, body)
 		return a.GetHighWaterMark(), nil
 	}
 
@@ -138,7 +150,15 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 			return nil, err
 		}
 	}
+	p.commit(ctx, a, body)
 	return markOf(events), nil
+}
+
+// commit calls the source's Commit when it is a Committer.
+func (p *Publisher) commit(ctx context.Context, a *methodv1.Endpoint, body []byte) {
+	if c, ok := p.source.(Committer); ok {
+		c.Commit(ctx, a, body)
+	}
 }
 
 // decode decodes body with DecodeDevice when the source is a DeviceDecoder,
