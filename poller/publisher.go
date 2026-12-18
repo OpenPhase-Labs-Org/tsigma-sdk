@@ -66,6 +66,11 @@ type PublisherOptions struct {
 	Source     Source
 	Provenance bus.Provenance
 	Clock      clock.Clock
+	// Headers, when set, is called with the collection's context before each
+	// publish, and what it returns is added to that message's headers (see
+	// bus.PublishWith). A poller uses it to carry trace context; it must not
+	// return a software or firmware version.
+	Headers func(ctx context.Context) map[string]string
 }
 
 // Publisher collects from a Source and publishes the decoded events to the
@@ -74,6 +79,7 @@ type Publisher struct {
 	source     Source
 	provenance bus.Provenance
 	clock      clock.Clock
+	headers    func(ctx context.Context) map[string]string
 
 	sinkConn
 }
@@ -84,7 +90,7 @@ func NewPublisher(opts PublisherOptions) *Publisher {
 	if clk == nil {
 		clk = clock.Real()
 	}
-	return &Publisher{source: opts.Source, provenance: opts.Provenance, clock: clk}
+	return &Publisher{source: opts.Source, provenance: opts.Provenance, clock: clk, headers: opts.Headers}
 }
 
 // Collect fetches endpoint a's data, decodes it and publishes it: a decode
@@ -116,13 +122,13 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 	}
 	events, failures, device, err := p.decode(body, a, now)
 	if err != nil {
-		if perr := bus.Publish(ctx, js, p.provenance, failSubj, body, err.Error()); perr != nil {
+		if perr := bus.PublishWith(ctx, js, p.provenance, failSubj, body, err.Error(), p.extra(ctx)); perr != nil {
 			return nil, errors.Join(err, perr)
 		}
 		return nil, err
 	}
 	for _, f := range failures {
-		if err := bus.Publish(ctx, js, p.provenance, failSubj, []byte(f.Raw), f.Reason); err != nil {
+		if err := bus.PublishWith(ctx, js, p.provenance, failSubj, []byte(f.Raw), f.Reason, p.extra(ctx)); err != nil {
 			return nil, err
 		}
 	}
@@ -146,12 +152,20 @@ func (p *Publisher) Collect(ctx context.Context, a *methodv1.Endpoint) (*methodv
 		if err != nil {
 			return nil, fmt.Errorf("poller: marshal batch: %w", err)
 		}
-		if err := bus.Publish(ctx, js, evProv, evSubj, data, ""); err != nil {
+		if err := bus.PublishWith(ctx, js, evProv, evSubj, data, "", p.extra(ctx)); err != nil {
 			return nil, err
 		}
 	}
 	p.commit(ctx, a, body)
 	return markOf(events), nil
+}
+
+// extra is the extra headers for a publish in ctx.
+func (p *Publisher) extra(ctx context.Context) map[string]string {
+	if p.headers == nil {
+		return nil
+	}
+	return p.headers(ctx)
 }
 
 // commit calls the source's Commit when it is a Committer.

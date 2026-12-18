@@ -13,6 +13,10 @@ import (
 type SpeedPublisherOptions struct {
 	// Provenance is sent in the headers of every message.
 	Provenance bus.Provenance
+	// Headers, when set, is called with the Publish context before each
+	// message, and what it returns is added to its headers (see
+	// bus.PublishWith). It must not return a software or firmware version.
+	Headers func(ctx context.Context) map[string]string
 }
 
 // SpeedPublisher publishes speed readings of a signal to the JetStream sink the
@@ -20,6 +24,7 @@ type SpeedPublisherOptions struct {
 // call UseSink with each assignment's sink, then Publish as readings arrive.
 type SpeedPublisher struct {
 	provenance bus.Provenance
+	headers    func(ctx context.Context) map[string]string
 
 	sinkConn
 }
@@ -28,7 +33,7 @@ var _ SinkUser = (*SpeedPublisher)(nil)
 
 // NewSpeedPublisher returns a SpeedPublisher with no sink; UseSink gives it one.
 func NewSpeedPublisher(opts SpeedPublisherOptions) *SpeedPublisher {
-	return &SpeedPublisher{provenance: opts.Provenance}
+	return &SpeedPublisher{provenance: opts.Provenance, headers: opts.Headers}
 }
 
 // Publish publishes readings of signalID, as observed, to bus.SpeedSubject in as
@@ -57,9 +62,17 @@ func (p *SpeedPublisher) Publish(ctx context.Context, signalID string, readings 
 		if err != nil {
 			return fmt.Errorf("poller: marshal speed batch: %w", err)
 		}
-		if err := bus.Publish(ctx, js, p.provenance, subject, data, ""); err != nil {
+		if err := bus.PublishWith(ctx, js, p.provenance, subject, data, "", p.extra(ctx)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// extra is the extra headers for a publish in ctx.
+func (p *SpeedPublisher) extra(ctx context.Context) map[string]string {
+	if p.headers == nil {
+		return nil
+	}
+	return p.headers(ctx)
 }
