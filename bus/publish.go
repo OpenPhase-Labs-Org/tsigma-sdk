@@ -29,7 +29,16 @@ type Provenance struct {
 // OpenPhase version headers and waits for its ack. A non-empty reason adds
 // HeaderFailure.
 func Publish(ctx context.Context, js jetstream.JetStream, p Provenance, subject string, data []byte, reason string) error {
+	return PublishWith(ctx, js, p, subject, data, reason, nil)
+}
+
+// PublishWith is Publish with extra headers, such as W3C trace context. An
+// extra header is added only when its value is not empty and the message has
+// no header of that name: it never replaces provenance, device or version
+// headers. The caller must not put a software or firmware version in one.
+func PublishWith(ctx context.Context, js jetstream.JetStream, p Provenance, subject string, data []byte, reason string, extra map[string]string) error {
 	h := provenanceHeaders(p, reason)
+	addExtra(h, extra)
 	if _, err := js.PublishMsg(ctx, &nats.Msg{Subject: subject, Data: data, Header: h}); err != nil {
 		return fmt.Errorf("bus: publish %s: %w", subject, err)
 	}
@@ -48,4 +57,14 @@ func provenanceHeaders(p Provenance, reason string) nats.Header {
 	}
 	p.Device.setHeaders(h)
 	return h
+}
+
+// addExtra adds the extra headers h does not already have.
+func addExtra(h nats.Header, extra map[string]string) {
+	for k, v := range extra {
+		if v == "" || h.Get(k) != "" {
+			continue
+		}
+		h.Set(k, v)
+	}
 }

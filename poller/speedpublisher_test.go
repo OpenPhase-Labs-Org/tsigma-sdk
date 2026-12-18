@@ -173,3 +173,30 @@ func TestSpeedPublishFailsWhenNoStreamAcksIt(t *testing.T) {
 		t.Fatal("a publish nobody acked succeeded")
 	}
 }
+
+func TestSpeedPublishAddsTheHeadersOfTheHook(t *testing.T) {
+	h := pubStart(t)
+	ctx0, cancel0 := context.WithTimeout(context.Background(), testWait)
+	defer cancel0()
+	if _, err := h.js.CreateOrUpdateStream(ctx0, jetstream.StreamConfig{Name: speedStreamName, Subjects: []string{bus.SpeedWildcard}}); err != nil {
+		t.Fatalf("CreateOrUpdateStream: %v", err)
+	}
+	p := NewSpeedPublisher(SpeedPublisherOptions{Provenance: speedProvenance, Headers: func(context.Context) map[string]string {
+		return map[string]string{"traceparent": "tp"}
+	}})
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	})
+	if err := p.UseSink(t.Context(), bus.NewJetStreamSink(h.srv.URL())); err != nil {
+		t.Fatalf("UseSink: %v", err)
+	}
+	if err := p.Publish(t.Context(), "0042", []bus.SpeedReading{speedAt(1, "a", 30)}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	msgs := speedMsgs(t, h)
+	if len(msgs) != 1 || msgs[0].Header.Get("traceparent") != "tp" {
+		t.Fatalf("messages = %v", msgs)
+	}
+}
