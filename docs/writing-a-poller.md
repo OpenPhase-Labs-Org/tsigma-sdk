@@ -83,6 +83,14 @@ clock is corrected is skipped.
 - Pass `ctx` to every network call. The SDK cancels it when the collection's deadline passes.
 - An error from `Fetch` fails the collection. Nothing is published, `Decode` is not called, and
   the host is told the collection failed.
+- If `Fetch` first waits for something it shares with other collections, such as one of a few
+  connections allowed to a host, wrap the wait in `resume := poller.PauseDeadline(ctx)` and
+  `resume()`. The time spent waiting does not count against the poll timeout; the time before
+  and after does.
+- If that wait goes on too long, return an error wrapping `poller.ErrBusy`. The collection is
+  skipped, not failed: nothing is published, the mark stays, the SDK logs it, and the host is
+  not told, so it counts toward none of the controller's errors. The next collection runs on
+  schedule.
 
 ### `Decode`
 
