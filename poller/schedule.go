@@ -186,6 +186,11 @@ func (c *Client) collect(ctx context.Context, s *signalState, a *methodv1.Endpoi
 		if ctx.Err() != nil {
 			return
 		}
+		// Nor is a collect skipped while a shared resource stayed busy.
+		if errors.Is(err, ErrBusy) {
+			slog.Info("client: collect skipped", "signal_id", a.GetDeviceId(), "reason", err.Error())
+			return
+		}
 		reason := err.Error()
 		slog.Warn("client: collect failed", "signal_id", a.GetDeviceId(), "reason", reason)
 		c.reportFailure(&methodv1.CollectFailure{
@@ -206,6 +211,7 @@ func (c *Client) collect(ctx context.Context, s *signalState, a *methodv1.Endpoi
 // collectWithDeadline runs Collect under a deadline of pollTimeout(a),
 // timed on the injected clock (decision 18): when the timer fires first
 // the Collect's context is cancelled with cause context.DeadlineExceeded.
+// Time the Collect spends paused (PauseDeadline) does not count.
 // A failed Collect whose deadline fired returns that cause, whatever error
 // the collector gave; a successful one keeps its mark, so collected data
 // is never withheld. The timer is stopped when Collect returns first.
@@ -215,22 +221,11 @@ func (c *Client) collectWithDeadline(ctx context.Context, a *methodv1.Endpoint) 
 	defer c.applying.RUnlock()
 	cctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	timer := c.clock.NewTimer(pollTimeout(a))
-	returned := make(chan struct{})
-	watcherDone := make(chan struct{})
-	go func() {
-		defer close(watcherDone)
-		select {
-		case <-timer.C():
-			cancel(context.DeadlineExceeded)
-		case <-returned:
-		}
-	}()
+	d := startDeadline(c.clock, pollTimeout(a), cancel)
+	cctx = context.WithValue(cctx, deadlineKey{}, d)
 
 	mark, err := c.collector.Collect(cctx, a)
-	timer.Stop()
-	close(returned)
-	<-watcherDone
+	d.stop()
 	if err != nil {
 		if cause := context.Cause(cctx); errors.Is(cause, context.DeadlineExceeded) && ctx.Err() == nil {
 			return nil, cause
