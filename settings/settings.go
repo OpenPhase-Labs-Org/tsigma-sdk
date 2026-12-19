@@ -37,11 +37,13 @@ var ErrMissingSetting = errors.New("settings: missing required setting")
 
 // Environment variable names (decision 6).
 const (
-	envHost     = "TSIGMA_HOST"
-	envToken    = "TSIGMA_TOKEN"
-	envMethodID = "TSIGMA_METHOD_ID"
-	envWorkers  = "TSIGMA_WORKERS"
-	envConfig   = "TSIGMA_CONFIG"
+	envHost      = "TSIGMA_HOST"
+	envToken     = "TSIGMA_TOKEN"
+	envMethodID  = "TSIGMA_METHOD_ID"
+	envWorkers   = "TSIGMA_WORKERS"
+	envConfig    = "TSIGMA_CONFIG"
+	envNATSCreds = "TSIGMA_NATS_CREDS"
+	envNATSCA    = "TSIGMA_NATS_CA"
 )
 
 // redacted is what LogValue shows in place of a non-empty token.
@@ -51,20 +53,28 @@ const redacted = "REDACTED"
 type Settings struct {
 	Host, Token, MethodID string
 	Workers               int
+	// NATSCredsFile and NATSCAFile are this poller's own NATS user
+	// credentials file and the CA bundle of the NATS servers' certificates,
+	// used for the sink the core names (bus.NATSAuth). Empty means none.
+	// The core never sends either: each part signs in to NATS as itself.
+	NATSCredsFile, NATSCAFile string
 }
 
 // fileSettings is the config file's shape. Workers is a pointer so an absent
 // key is told apart from an explicit 0.
 type fileSettings struct {
-	Host     string `json:"host" yaml:"host" toml:"host"`
-	Token    string `json:"token" yaml:"token" toml:"token"`
-	MethodID string `json:"method_id" yaml:"method_id" toml:"method_id"`
-	Workers  *int   `json:"workers" yaml:"workers" toml:"workers"`
+	Host      string `json:"host" yaml:"host" toml:"host"`
+	Token     string `json:"token" yaml:"token" toml:"token"`
+	MethodID  string `json:"method_id" yaml:"method_id" toml:"method_id"`
+	Workers   *int   `json:"workers" yaml:"workers" toml:"workers"`
+	NATSCreds string `json:"nats_creds" yaml:"nats_creds" toml:"nats_creds"`
+	NATSCA    string `json:"nats_ca" yaml:"nats_ca" toml:"nats_ca"`
 }
 
 // flagValues holds the raw flag strings; an empty string means "not set".
 type flagValues struct {
 	host, token, methodID, workers, config string
+	natsCreds, natsCA                      string
 }
 
 // Load resolves Settings from args, the environment lookup and an optional
@@ -96,6 +106,9 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Settings, error
 		Host:     first(fv.host, env(envHost), file.Host),
 		Token:    first(fv.token, env(envToken), file.Token),
 		MethodID: first(fv.methodID, env(envMethodID), file.MethodID),
+
+		NATSCredsFile: first(fv.natsCreds, env(envNATSCreds), file.NATSCreds),
+		NATSCAFile:    first(fv.natsCA, env(envNATSCA), file.NATSCA),
 	}
 
 	s.Workers, err = resolveWorkers(fv.workers, env(envWorkers), file.Workers)
@@ -119,6 +132,8 @@ func parseFlags(args []string) (flagValues, error) {
 	fs.StringVar(&fv.methodID, "method-id", "", "the method id (env "+envMethodID+")")
 	fs.StringVar(&fv.workers, "workers", "", "most collects in flight (env "+envWorkers+")")
 	fs.StringVar(&fv.config, "config", "", "config file: .yaml, .yml, .json or .toml (env "+envConfig+")")
+	fs.StringVar(&fv.natsCreds, "nats-creds", "", "this poller's NATS user credentials file (env "+envNATSCreds+")")
+	fs.StringVar(&fv.natsCA, "nats-ca", "", "CA bundle of the NATS servers' certificates (env "+envNATSCA+")")
 	if err := fs.Parse(args); err != nil {
 		return flagValues{}, fmt.Errorf("settings: %w", err)
 	}
@@ -254,5 +269,7 @@ func (s Settings) LogValue() slog.Value {
 		slog.String("token", token),
 		slog.String("method_id", s.MethodID),
 		slog.Int("workers", s.Workers),
+		slog.String("nats_creds", s.NATSCredsFile),
+		slog.String("nats_ca", s.NATSCAFile),
 	)
 }

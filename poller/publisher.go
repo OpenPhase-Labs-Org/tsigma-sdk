@@ -71,6 +71,10 @@ type PublisherOptions struct {
 	// bus.PublishWith). A poller uses it to carry trace context; it must not
 	// return a software or firmware version.
 	Headers func(ctx context.Context) map[string]string
+	// NATS is how the publisher signs in to the sink the core names: this
+	// poller's own credentials and CA (settings NATSCredsFile and
+	// NATSCAFile). The zero value connects without credentials.
+	NATS bus.NATSAuth
 }
 
 // Publisher collects from a Source and publishes the decoded events to the
@@ -90,7 +94,8 @@ func NewPublisher(opts PublisherOptions) *Publisher {
 	if clk == nil {
 		clk = clock.Real()
 	}
-	return &Publisher{source: opts.Source, provenance: opts.Provenance, clock: clk, headers: opts.Headers}
+	return &Publisher{source: opts.Source, provenance: opts.Provenance, clock: clk, headers: opts.Headers,
+		sinkConn: sinkConn{auth: opts.NATS}}
 }
 
 // Collect fetches endpoint a's data, decodes it and publishes it: a decode

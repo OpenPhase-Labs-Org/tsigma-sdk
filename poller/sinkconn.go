@@ -15,13 +15,18 @@ import (
 // sinkConn is the connection to the JetStream sink the core names, shared by
 // the publishers. Its zero value has no sink.
 type sinkConn struct {
+	// auth is this process's own NATS sign-in, set once before the first
+	// UseSink; the sink the core names never carries one.
+	auth bus.NATSAuth
+
 	mu   sync.Mutex
 	urls string
 	nc   *nats.Conn
 	js   jetstream.JetStream
 }
 
-// UseSink connects to the NATS URLs the sink names. The same URLs keep the
+// UseSink connects to the NATS URLs the sink names, signing in with the
+// process's own bus.NATSAuth (never anything from the sink). The same URLs keep the
 // current connection; different URLs replace it and close the old one. A
 // bad sink clears the current sink and returns an error wrapping
 // bus.ErrBadSink. An unreachable server is not an error: the connection
@@ -38,7 +43,12 @@ func (p *sinkConn) UseSink(_ context.Context, s *methodv1.Sink) error {
 	if same {
 		return nil
 	}
-	nc, err := nats.Connect(urls, nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1))
+	opts, err := p.auth.Options()
+	if err != nil {
+		p.setConn("", nil, nil)
+		return fmt.Errorf("poller: connect sink: %w", err)
+	}
+	nc, err := nats.Connect(urls, append(opts, nats.RetryOnFailedConnect(true), nats.MaxReconnects(-1))...)
 	if err != nil {
 		p.setConn("", nil, nil)
 		return fmt.Errorf("poller: connect sink: %w", err)

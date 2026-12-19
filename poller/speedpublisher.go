@@ -17,6 +17,9 @@ type SpeedPublisherOptions struct {
 	// message, and what it returns is added to its headers (see
 	// bus.PublishWith). It must not return a software or firmware version.
 	Headers func(ctx context.Context) map[string]string
+	// NATS is how the publisher signs in to the sink the core names, as
+	// PublisherOptions.NATS.
+	NATS bus.NATSAuth
 }
 
 // SpeedPublisher publishes speed readings of a signal to the JetStream sink the
@@ -33,7 +36,7 @@ var _ SinkUser = (*SpeedPublisher)(nil)
 
 // NewSpeedPublisher returns a SpeedPublisher with no sink; UseSink gives it one.
 func NewSpeedPublisher(opts SpeedPublisherOptions) *SpeedPublisher {
-	return &SpeedPublisher{provenance: opts.Provenance, headers: opts.Headers}
+	return &SpeedPublisher{provenance: opts.Provenance, headers: opts.Headers, sinkConn: sinkConn{auth: opts.NATS}}
 }
 
 // Publish publishes readings of signalID, as observed, to bus.SpeedSubject in as
