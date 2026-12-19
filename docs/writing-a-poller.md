@@ -66,7 +66,7 @@ Keep any state on the `Endpoint` or in the mark, not in your `Source`.
 | `GetConfig()` | The controller's settings as a `structpb.Struct`: its type's defaults with its own settings on top, already resolved and decrypted. Read it into your own typed config. If a key you need is missing or has the wrong type, return an error rather than assume a default. |
 | `GetSourceTimezone()` | The IANA zone of the controller's clock, for example `America/New_York`. |
 | `GetHighWaterMark()` | Where the last accepted collection left off. It is unset on the first collection. |
-| `GetPollInterval()`, `GetPollTimeout()` | How often you are collected and how long one collection may take. The SDK enforces both, so you only need to honour `ctx`. |
+| `GetPollInterval()`, `GetPollTimeout()` | How often you are collected and how long one collection may take. The SDK enforces both, so you only need to honour `ctx`. When the host shortens the interval, the next collection is brought forward to at most one new interval away; a longer interval starts after the collection already due. |
 
 The keys in `GetConfig()` are whatever your controller type needs: an address, a port, a path,
 credentials. TSIGMA's administrator sets them on the controller type and on individual

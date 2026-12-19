@@ -24,10 +24,17 @@ type signalState struct {
 	stop chan struct{}
 	// collecting is true from the start of a collect until it returns.
 	collecting bool
+	// firesAt is when the armed timer of the signal fires.
+	firesAt time.Time
+	// rearm asks the signal's loop to re-arm its timer because its poll
+	// interval shrank below the time left before it fires.
+	rearm chan struct{}
 }
 
 // applyFull replaces the assignment with controllers. A signal already
-// held keeps its schedule and takes the new assignment at its next collect.
+// held keeps its schedule and takes the new assignment at its next collect,
+// except that a poll interval shorter than the time left before that
+// collect brings it forward (see upsertAllLocked).
 func (c *Client) applyFull(ctx context.Context, controllers []*methodv1.Endpoint) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -54,7 +61,10 @@ func (c *Client) applyChange(ctx context.Context, upserted []*methodv1.Endpoint,
 }
 
 // upsertAllLocked updates the held signals in as and adds the new ones.
-// The first collects of the new signals that share a poll interval are
+// A held signal whose new poll interval is shorter than the time left
+// before its next collect has that collect brought forward to one new
+// interval from now; a longer interval takes effect after the collect
+// already armed, which is never dropped. The first collects of the new signals that share a poll interval are
 // spread evenly across it: index i of n starts at i*interval/n, in the
 // order as lists them, so the first of each interval starts at once.
 // c.mu must be held.
@@ -65,6 +75,12 @@ func (c *Client) upsertAllLocked(ctx context.Context, as []*methodv1.Endpoint) {
 		if s, ok := c.signals[a.GetDeviceId()]; ok {
 			s.a = a
 			s.fromCore = a
+			if s.rearm != nil && pollInterval(a) < s.firesAt.Sub(c.clock.Now()) {
+				select {
+				case s.rearm <- struct{}{}:
+				default: // a re-arm is already pending; it reads s.a then
+				}
+			}
 			continue
 		}
 		// Placeholder until it is started below, so a signal listed twice
@@ -88,9 +104,11 @@ func (c *Client) upsertAllLocked(ctx context.Context, as []*methodv1.Endpoint) {
 // goroutine runs. c.mu must be held.
 func (c *Client) startLocked(ctx context.Context, s *signalState, offset time.Duration) {
 	s.stop = make(chan struct{})
+	s.rearm = make(chan struct{}, 1)
 	var timer clock.Timer
 	if offset > 0 {
 		timer = c.clock.NewTimer(offset)
+		s.firesAt = c.clock.Now().Add(offset)
 	} else {
 		timer = c.fireLocked(ctx, s)
 	}
@@ -120,12 +138,32 @@ func (c *Client) signalLoop(ctx context.Context, s *signalState, timer clock.Tim
 		case <-s.stop:
 			timer.Stop()
 			return
+		case <-s.rearm:
+			c.mu.Lock()
+			timer = c.rearmLocked(s, timer)
+			c.mu.Unlock()
+			continue
 		case <-timer.C():
 		}
 		c.mu.Lock()
 		timer = c.fireLocked(ctx, s)
 		c.mu.Unlock()
 	}
+}
+
+// rearmLocked replaces timer, the armed timer of s, with one firing a poll
+// interval from now when that is sooner. It re-checks under c.mu, so a
+// fire that came first, and armed the new interval itself, is left alone.
+// c.mu must be held.
+func (c *Client) rearmLocked(s *signalState, timer clock.Timer) clock.Timer {
+	now := c.clock.Now()
+	d := pollInterval(s.a)
+	if d >= s.firesAt.Sub(now) {
+		return timer
+	}
+	timer.Stop()
+	s.firesAt = now.Add(d)
+	return c.clock.NewTimer(d)
 }
 
 // fireLocked arms the timer for the next poll interval of s and starts a
@@ -135,6 +173,7 @@ func (c *Client) signalLoop(ctx context.Context, s *signalState, timer clock.Tim
 func (c *Client) fireLocked(ctx context.Context, s *signalState) clock.Timer {
 	a := s.a
 	timer := c.clock.NewTimer(pollInterval(a))
+	s.firesAt = c.clock.Now().Add(pollInterval(a))
 	if s.collecting {
 		c.skipped++
 	} else {
