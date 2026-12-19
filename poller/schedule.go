@@ -64,9 +64,10 @@ func (c *Client) applyChange(ctx context.Context, upserted []*methodv1.Endpoint,
 // A held signal whose new poll interval is shorter than the time left
 // before its next collect has that collect brought forward to one new
 // interval from now; a longer interval takes effect after the collect
-// already armed, which is never dropped. The first collects of the new signals that share a poll interval are
-// spread evenly across it: index i of n starts at i*interval/n, in the
-// order as lists them, so the first of each interval starts at once.
+// already armed, which is never dropped. The first collects of the new
+// signals that share a poll interval are spread evenly across it: index i
+// of n starts at i*interval/n, in the order as lists them, so the first of
+// each interval starts at once.
 // c.mu must be held.
 func (c *Client) upsertAllLocked(ctx context.Context, as []*methodv1.Endpoint) {
 	var added []*methodv1.Endpoint
