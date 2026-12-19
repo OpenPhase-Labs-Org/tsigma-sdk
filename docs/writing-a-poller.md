@@ -177,7 +177,7 @@ connects, reconnects and switches servers on its own.
 
 ## Settings
 
-Every poller takes the same four settings. Each one can be given as a flag, an environment
+Every poller takes the same settings. Each one can be given as a flag, an environment
 variable or a key in a config file. A flag beats an environment variable, which beats the file.
 
 | Flag | Environment | File key | Meaning |
@@ -187,6 +187,14 @@ variable or a key in a config file. A flag beats an environment variable, which 
 | `-method-id` | `TSIGMA_METHOD_ID` | `method_id` | Which poller this is. Required. |
 | `-workers` | `TSIGMA_WORKERS` | `workers` | The most collections in flight at once. Default 500. |
 | `-config` | `TSIGMA_CONFIG` | | The path of a config file. |
+| `-nats-creds` | `TSIGMA_NATS_CREDS` | `nats_creds` | This poller's NATS user credentials file (`.creds`). Empty signs in without credentials. |
+| `-nats-ca` | `TSIGMA_NATS_CA` | `nats_ca` | PEM bundle of the CAs that signed the NATS servers' certificates. Empty trusts the system CAs. |
+
+The host names only the NATS servers to publish to, never credentials: each poller signs in to
+NATS as itself, with its own `-nats-creds`. Pass `settings.NATSCredsFile` and `NATSCAFile` to
+the publisher as `PublisherOptions.NATS` (`bus.NATSAuth`); a file that cannot be read stops the
+sink from being used and returns an error wrapping `bus.ErrNATSAuth`. `bustest.StartSecure`
+starts a test server that requires both.
 
 The config file may be YAML (`.yaml` or `.yml`), JSON (`.json`) or TOML (`.toml`); its extension
 decides which. An unknown key is an error, so a misspelt setting is caught at start-up instead of
