@@ -22,7 +22,7 @@ require (
 )
 
 require (
-	github.com/OpenPhase-Labs-Org/tsigma-contract v0.2.0
+	github.com/OpenPhase-Labs-Org/tsigma-contract v0.3.0
 	github.com/antithesishq/antithesis-sdk-go v0.9.0-default-no-op // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
