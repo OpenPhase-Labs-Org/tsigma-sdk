@@ -32,8 +32,8 @@ const (
 var (
 	ErrNoDial   = errors.New("metric: Options.Dial is required")
 	ErrNoPlugin = errors.New("metric: Plugin.ID is required")
-	// ErrBadPlugin reports a Plugin whose reports are unnamed, duplicated or
-	// have no Run.
+	// ErrBadPlugin reports a Plugin whose reports are unnamed, duplicated,
+	// have no Run or declare a chart a host could not draw.
 	ErrBadPlugin = errors.New("metric: bad plugin declaration")
 )
 
@@ -130,6 +130,9 @@ func (c *Client) check() error {
 			return fmt.Errorf("%w: report %q is unnamed, repeated or has no Run", ErrBadPlugin, r.Name)
 		}
 		seen[r.Name] = true
+		if err := checkCharts(r); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -208,6 +211,7 @@ func (c *Client) hello() (*metricv1.Hello, error) {
 			EstimatedTime:  r.Time,
 			SupportsExport: true,
 			ExportFormats:  append([]string{"csv", "json"}, r.Export...),
+			Charts:         r.Charts,
 		}
 		for _, f := range r.Params {
 			pf := &metricv1.ParamField{

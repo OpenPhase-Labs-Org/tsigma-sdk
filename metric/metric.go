@@ -147,6 +147,9 @@ type Report struct {
 	// Export lists the export formats beyond the default csv and json.
 	Export []string
 	Params []Param
+	// Charts says how a host draws the result; empty means a table only.
+	// Each names an x column and at least one series column of the Table.
+	Charts []*Chart
 	// Run answers one call from the plugin's own data. Wrap ErrInvalidArgument
 	// (or use InvalidArgument) for bad params; any other error ends the call
 	// with INTERNAL and is logged, never sent.
